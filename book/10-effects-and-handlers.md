@@ -43,7 +43,7 @@ $ emela run
 [app] finished sync
 ```
 
-- `PrefixLogger(prefix: String)` declares a field `prefix`. Any handler with fields must declare an `init` block, which runs once when entering `with` and constructs the handler value with `Self(...)` (or `PrefixLogger(...)`). A handler without fields needs no `init`, though it may write one (returning `Self` or its name) when it has setup work. A handler value can be constructed only inside its own `init`, so `init` and `release` can never be skipped.
+- `PrefixLogger(prefix: String)` declares a field `prefix`. Any handler with fields must declare an `init` block, which runs once when entering `with` and constructs the handler value with `Self(...)`. A handler without fields needs no `init`, though it may write one (returning `Self`) when it has setup work. A handler value can be constructed only inside its own `init`, so `init` and `release` can never be skipped.
 - `init(prefix: String)` takes parameters whose types are written explicitly; callers supply them at the `with` as `PrefixLogger(prefix: "app")`. Arguments are evaluated outside the `with`, before any `init` runs (`[effect.with]`).
 - Parameter and return types of operations come from `effect Logger`, so the handler leaves them out. Inside an operation body or `release`, `self` refers to the handler value and gives read access to its fields (`self.prefix`). `self` is also a capability of the handler and can be passed to a parameter of type `use Logger`.
 - `PrefixLogger` uses `Console` inside `info`. An operation cannot write `uses`, and a handler header lists no requirements: the union of the effects used in `init`, `release`, and all operation bodies is the handler's *requirements* (`requires(H)`), which must be provided where the handler is placed in a `with`. Because requirements stay on the handler, replacing `PrefixLogger` with another handler never changes the `uses` of `work`.
@@ -274,7 +274,7 @@ close orders
 ```
 
 - Every handler of `Vault` must implement `Open` as an inner `handler` with the same `init` parameters and `fails` clause. An inner handler cannot be named outside its outer handler, cannot refer to the `self` of its outer handler, and adds its own requirements to those of the outer handler (`ConsoleVault`).
-- A handler member is opened only as a named `with` item, either through the effect name (`with bucket = Vault.Open(...)`) or through a capability (`with bucket = vault.Open(...)`), or inside another handler's `init` (chapter 11). Its effect is used only through the bound capability, and its `release` runs when that `with` ends.
+- A handler member can be opened as a named `with` item (`with bucket = Vault.Open(...)` or, through a capability, `with bucket = vault.Open(...)`), as an unnamed `with` item (`with Vault.Open(...)`, which provides its effect by name), on the right of `by` for a label (`L by Vault.Open(...)`), or inside another handler's `init` (chapter 11). Its `release` runs when that `with` ends.
 - A handler member that may suspend when opened or released is declared `suspend handler` (as `Semaphore.Permits` is in chapter 12). Without `suspend`, its `init` and `release` cannot suspend.
 
 ## Labels

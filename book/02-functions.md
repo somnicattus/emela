@@ -208,10 +208,10 @@ enum Shape {
 
 fn area(shape: Shape) -> Float {
   shape match {
-    Circle(radius:) if radius > 0.0 -> 3.14 * radius * radius
-    Circle(_)                       -> 0.0
-    Rect(w, h)                      -> w * h
-    Empty                           -> 0.0
+    Circle(radius:) where radius > 0.0 -> 3.14 * radius * radius
+    Circle(_)                          -> 0.0
+    Rect(w, h)                         -> w * h
+    Empty                              -> 0.0
   }
 }
 
@@ -226,7 +226,7 @@ $ emela run
 0.0
 ```
 
-The arms are tried from top to bottom, and the first arm whose pattern matches gives the value of the `match`. An arm can add a *guard*, `if condition`, after its pattern; the arm is chosen only when the pattern matches and the condition is `True`. The names a pattern binds can be used in its guard and on the right of `->`.
+The arms are tried from top to bottom, and the first arm whose pattern matches gives the value of the `match`. An arm can add a *guard*, `where condition`, after its pattern; the arm is chosen only when the pattern matches and the condition is `True`. The names a pattern binds can be used in its guard and on the right of `->`.
 
 The value comes first so that code reads from left to right in the order it runs. That matters most when the value is itself a longer expression, such as a chain of calls (chapter 3). `match value { ... }` with the `match` first does not compile.
 

@@ -164,9 +164,9 @@ enum Status {
 
 fn label(s: Status) -> String {
   s match {
-    Pending             -> "pending"
-    Running(w) if w > 0 -> "running"
-    Done(code:)         -> "done (#{code})"
+    Pending                -> "pending"
+    Running(w) where w > 0 -> "running"
+    Done(code:)            -> "done (#{code})"
   }
 }
 ```
@@ -184,7 +184,7 @@ error[E3102]: non-exhaustive match: pattern `Running(_)` not covered
 1 error
 ```
 
-- Arms with a guard (`if w > 0`) are not counted toward exhaustiveness, because the compiler does not evaluate arbitrary conditions.
+- Arms with a guard (`where w > 0`) are not counted toward exhaustiveness, because the compiler does not evaluate arbitrary conditions.
 - Adding a variant to an `enum` makes every `match` on it without a wildcard fail to compile until the new case is handled.
 - Redundant arms already covered by earlier unguarded arms produce a warning.
 - Even a `match` on `Never` must have at least one arm (an empty `match {}` does not compile).

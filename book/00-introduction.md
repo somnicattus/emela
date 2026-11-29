@@ -14,7 +14,7 @@ Emela keeps three things simple, and every feature of the language belongs to on
 
 A few decisions follow from these and do not change (`[intro.premises]`):
 
-- Values never change, and there is no loop syntax. Repetition is written with functions over collections, or with functions that call themselves.
+- Values never change, and there is no `for` or `while` that changes a variable on each pass. Repetition is written with functions over collections, or with functions that call themselves, which a `loop` expression writes in place.
 - There is no null. A value that may be missing has an `Option` type.
 - Errors are not effects. A function's errors are in its type, apart from its effects, and a mistake in the program, such as dividing by zero, is a third thing, a *defect*, which no type mentions.
 - There are no implicit conversions between types and no operators defined by users.

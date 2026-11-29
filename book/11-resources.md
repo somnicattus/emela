@@ -123,7 +123,7 @@ If cleanup calls something that can fail, handle the error inside `release` with
 A `with` with several items (`with H1, ..., Hn { body }`) runs in four steps (`[dyn.with]`):
 
 1. Evaluate the arguments of `H(arguments)` from left to right outside the `with`, before any `init` runs. Effects provided by items of this `with` are not in scope for the arguments. If an unnamed item is overridden by a later item for the same effect, its arguments are still type-checked but are not evaluated, and its `init` never runs (`[effect.with]`).
-2. Sort the items by their requirements and run each `init` once. Any unnamed handler whose effect satisfies `requires(H)` of another item in the same `with` initializes first, keeping the written order where requirements do not constrain it (named items provide nothing by name, so they do not satisfy requirements). A handler member item (`x = E.M(...)` or `x = c.M(...)`) is ordered only by `E` or `c`, not by the inner handler's requirements.
+2. Sort the items by their requirements and run each `init` once. Any unnamed item whose effect satisfies `requires(H)` of another item in the same `with` initializes first, keeping the written order where requirements do not constrain it (named items provide nothing by name, so they do not satisfy requirements). A handler member item (`E.M(...)` or `c.M(...)`, with or without `x =`, and also on the right of `by`) is ordered only by `E` or `c`, not by the inner handler's requirements.
 3. Evaluate the body.
 4. Run the `release`s in the reverse order of initialization, then return the outcome of the body (value, error, defect, or interruption).
 

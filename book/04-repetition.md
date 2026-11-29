@@ -3,9 +3,9 @@
 Emela has no `for` and no `while`. A loop of that kind works by changing a variable on each pass, a counter or a running total, and Emela variables do not change. Repetition is written in one of two ways instead:
 
 - with a function that goes over a collection, such as `List.map` or `List.fold`, when the work is "do this for each element";
-- with a function that calls itself, when the work decides for itself when to stop.
+- with a function that calls itself — or a `loop` expression, which writes a tail-recursive one in place — when the work decides for itself when to stop.
 
-This chapter covers both, and the rule that lets a function call itself a million times without running out of stack.
+This chapter covers both, the rule that lets a function call itself a million times without running out of stack, and the `loop` expression that enforces that rule.
 
 ## Going over a list
 
@@ -120,7 +120,40 @@ A call is in tail position when it is:
 
 So `x + sum(rest)` is not a tail call (the addition comes after it), and neither is a call inside an anonymous function, which runs as part of some other call. A call inside the body of a `with` (chapter 6) is not a tail call either, because the `with` still has work to do after its body ends (chapter 11), and neither is a call inside an `escape` (chapter 5).
 
-The guarantee covers a function that calls itself, including a local function that calls its own name. Tail calls between two functions that call each other are not guaranteed.
+The guarantee covers a function that calls itself, including a local function that calls its own name and a `loop` expression (below). Tail calls between two functions that call each other are not guaranteed.
+
+### The `loop` expression
+
+A local function like `go` above has two small drawbacks: its parameter types have to be written out, and nothing stops a mistake from putting a recursive call outside tail position. A `loop` expression writes that pattern in place (`[fn.loop]`):
+
+```emel
+fn length[A](xs: List[A]) -> Int {
+  loop go(rest: xs, count: 0) {
+    rest match {
+      []           -> count
+      [_, ..later] -> go(later, count + 1)
+    }
+  }
+}
+
+fn main() {
+  dbg(length(List.range(0, 1000000)))
+  ()
+}
+```
+
+```console
+$ emela run
+1000000
+```
+
+`loop go(rest: xs, count: 0) { ... }` defines a function named `go` that calls itself only in tail position, and immediately calls it with `xs` and `0`:
+
+- Each entry in the parentheses names a parameter and gives its initial value, in the form of a named argument (`rest: xs`, or `xs:` as shorthand for `xs: xs`). The initial values are evaluated from left to right in the outer scope before the body runs.
+- Parameter types are not written; they are inferred from the initial values, how the parameters are used in the body, and the calls to `go`. When a type is still left open or is needed before inference determines it (such as a field access), give it through a return type or a typed binding before the `loop` (`empty: List[Int] = []`, then `acc: empty`).
+- Inside the body, `go` can be called with positional or named arguments to run the body again with new values, taking no stack. `go` is visible only inside the body, and cannot be used as a value (`List.map(xs, go)` is a compile error, E3112).
+- Every call to `go` *must* be in tail position. Writing a call that is not in tail position — such as `x + go(more)`, or a call inside an `escape`, a `with`, or an anonymous function inside the body — is a compile error (E3111) rather than silently using stack. An `escape` or `with` *around* the whole `loop` expression is fine.
+- Unlike a local `fn`, a `loop` expression runs where it is written: its errors and effects belong to the enclosing function, and any `with` around it provides its handlers (`[effect.with]`).
 
 ### Building a list
 
@@ -128,7 +161,7 @@ A list is read from the front and built a little at a time (`[lib.layers]`). A f
 
 ```emel
 fn collatz(start: Int) -> List[Int] {
-  fn go(n: Int, steps: List[Int]) -> List[Int] {
+  loop go(n: start, steps: []) {
     if n == 1 {
       List.reverse([1, ..steps])
     } else if n % 2 == 0 {
@@ -137,7 +170,6 @@ fn collatz(start: Int) -> List[Int] {
       go(3 * n + 1, [n, ..steps])
     }
   }
-  go(start, [])
 }
 
 fn main() {
@@ -151,12 +183,12 @@ $ emela run
 [6, 3, 10, 5, 16, 8, 4, 2, 1]
 ```
 
-Both calls of `go` are branches of an `if` in tail position, so both are tail calls.
+Both calls of `go` are branches of an `if` in tail position, so the `loop` expression accepts them and runs in constant stack space. Even though `steps` starts as `[]`, its type `List[Int]` is inferred from `[1, ..steps]` and `[n, ..steps]`.
 
 ## Choosing between them
 
 - To transform, select, or combine the elements of a list, use the `List` functions. The name says what the code does, and there is no stopping condition to get wrong.
-- To repeat until some condition holds, or to walk a structure that is not a list, write a function that calls itself, with an accumulating parameter and a tail call when the repetition can be long.
+- To repeat until some condition holds, use a `loop` expression when the repetition should run in constant stack space, or write a function that calls itself when the work follows a tree or other structure that needs non-tail recursion.
 
 ## Values that do not change
 
@@ -166,10 +198,10 @@ Some programs do need state that changes over time, such as a counter shared by 
 
 ## Summary
 
-- There is no `for` or `while`. Repetition is a `List` function or a function that calls itself.
+- There is no `for` or `while`. Repetition is a `List` function, a `loop` expression, or a function that calls itself.
 - `List.fold` carries a value from one element to the next, in place of a variable that a loop would change.
 - A call of a function to itself in tail position takes no stack, so it can repeat any number of times. Other calls use stack, and deep enough recursion runs out of it.
-- To make a recursion a tail call, pass the result so far as a parameter, often in a local function.
+- `loop name(p: initial, ...) { body }` writes a tail-recursive repetition in place with inferred parameter types, and rejects any non-tail call to `name` at compile time.
 - State that changes over time is an effect, not a variable.
 
 Chapter 5 is about errors: how a function says that it can fail, and how its caller handles the failure.

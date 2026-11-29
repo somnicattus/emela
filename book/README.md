@@ -21,7 +21,7 @@ Chapters without a link are not written yet.
 1. [Data](01-data.md): basic types, `type`, `enum`, tuples, type parameters, `const`, using `derive`. (`[data]`, `[trait.derive]`)
 2. [Functions and expressions](02-functions.md): `fn`, argument names, type parameters, blocks and bindings, operators, `if`, `match` and patterns. (`[fn.decl]`, `[fn.args]`, `[fn.block]`, `[fn.operator]`, `[fn.if]`, `[fn.match]`)
 3. [Functions as values](03-functions-as-values.md): passing functions, anonymous functions and what they capture, function types, the pipe `|>`, method calls `x.f(a)`, local functions. (`[fn.decl]`, `[type.fn]`, `[fn.pipe]`, `[type.rules]`, `[fn.local]`)
-4. [Repetition without changing values](04-repetition.md): the functions that go over a list, `List.fold`, recursion, the guarantee for tail calls, building a list, and immutability. (`[fn.loop]`, `[api.list]`, `[dyn.memory]`)
+4. [Repetition without changing values](04-repetition.md): the functions that go over a list, `List.fold`, recursion, the guarantee for tail calls, `loop` expressions, building a list, and immutability. (`[fn.loop]`, `[api.list]`, `[dyn.memory]`)
 5. [Errors](05-errors.md): `error`, `fail`, the `fails` clause, `escape`, errors of functions passed as arguments, choosing between an Option and an error, errors that reach `main`, and defects. (`[error]`, `[dyn.error]`, `[lib.api-rules]`)
 6. [Using effects](06-using-effects.md): effect aliases `x <- E` and operations, `uses`, `with`, the handlers and the layers `Platform` and `Process` of the standard library, replacing a handler, effects of function values, and calls that wait. (`[effect.use]`, `[effect.with]`, `[lib.layers]`)
 7. [Modules and packages](07-modules.md): files as modules, `import`, `pub`, `opaque`, Pomes, dependencies and the lock, `@external` permissions, and checking the versions of a library. (`[module]`, `[pome.overview]`, `[cmd.pome]`)
@@ -56,10 +56,10 @@ Chapters without a link are not written yet.
 
 | If you know | Already familiar | New in Emela | Read |
 |---|---|---|---|
-| Java | Interfaces, dependency injection, checked exceptions | Data defined by its cases, no loops, no classes or inheritance | Introduction, all of Part I, then 12, 13 |
+| Java | Interfaces, dependency injection, checked exceptions | Data defined by its cases, no `for` or `while`, no classes or inheritance | Introduction, all of Part I, then 12, 13 |
 | Haskell | Algebraic data types, closures, type classes | Effects in place of monads, no higher-kinded types, no Result type | Introduction, 5, 6, Part II, Appendix B |
 | Rust | Enums with data, `match`, traits and `derive`, Option | No Result type or `?`, no ownership or borrowing, no mutable variables, effects | Introduction, 4 to 6, 9 to 12, 17 |
-| Gleam | Immutable values, no loops, the pipe, custom types, a JS target | Errors outside the return type, effects and handlers, traits | Introduction, 5, 6, 9, 10, 12 |
+| Gleam | Immutable values, no `for` or `while`, the pipe, custom types, a JS target | Errors outside the return type, effects and handlers, traits | Introduction, 5, 6, 9, 10, 12 |
 | JavaScript, TypeScript, Python, C#, Kotlin, Swift | `async` and `await` or `suspend fun`, promises, cancellation | Suspension without marks on functions or calls, typed errors, effects | Introduction, all of Part I, then 10, 12 |
 | ZIO, Effect-TS | Typed error and requirement channels, layers, fibers | Direct style, handlers as part of the language | Introduction, 5, 6, 10 to 12 |
 | Koka, OCaml 5, Effekt | Effect handlers | One-shot continuations only, errors apart from effects, `init` and `release`, capabilities that cannot leak | Introduction, 5, 10 to 12, 17 |

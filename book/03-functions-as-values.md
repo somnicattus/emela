@@ -255,4 +255,4 @@ A local function follows the rules of a top-level one: its parameter types are w
 - `x |> f(a)` is `f(x, a)`. `x.f(a)` finds `f` among the fields of the type of `x`, the functions of the module that defines it, and its traits.
 - Local functions are declared with `fn` inside a block and can call themselves.
 
-Chapter 4 writes repetition without loops: recursion, `List.fold`, and the guarantee that makes deep recursion safe.
+Chapter 4 writes repetition without changing variables: `List.fold`, recursion, the guarantee that makes deep recursion safe, and the `loop` expression.

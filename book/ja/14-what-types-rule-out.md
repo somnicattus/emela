@@ -164,9 +164,9 @@ enum Status {
 
 fn label(s: Status) -> String {
   s match {
-    Pending             -> "pending"
-    Running(w) if w > 0 -> "running"
-    Done(code:)         -> "done (#{code})"
+    Pending                -> "pending"
+    Running(w) where w > 0 -> "running"
+    Done(code:)            -> "done (#{code})"
   }
 }
 ```
@@ -184,7 +184,7 @@ error[E3102]: non-exhaustive match: pattern `Running(_)` not covered
 1 error
 ```
 
-- コンパイラは任意の条件式を評価しないため、ガード（`if w > 0`）の付いたアームは網羅性に数えられません。
+- コンパイラは任意の条件式を評価しないため、ガード（`where w > 0`）の付いたアームは網羅性に数えられません。
 - `enum` にバリアントを追加すると、ワイルドカードのないすべての `match` が新しいケースを処理するまでコンパイルエラーになります。
 - それより前のガードなしアームですでに覆われている冗長なアームには警告が出ます。
 - `Never` に対する `match` であっても少なくとも 1 つのアームが必要です（空の `match {}` はコンパイルできません）。
