@@ -26,7 +26,7 @@ A value of "one of several errors" has no type today (`[error.decl]`), which is 
 
 ### 1. Holding and collecting errors of several kinds
 
-Collecting the failures of several steps needs a value for each failure. Today there are two ways, and neither is short or gives a value that can be matched, compared, encoded and decoded.
+Collecting the failures of several steps needs a value for each failure. Today there are two ways, and neither is short or gives a value that can be matched, compared, encoded and decoded. (The examples hold a failure in `Result`, which `option-error-operators`, #1034, adds to the Prelude.)
 
 A local enum that wraps each error, with one escape arm per error that rebuilds the value to put it into the enum, and the reverse `match` to raise it again:
 
@@ -36,13 +36,13 @@ enum Failure {
   Db(DbError)
 } derive Show
 
-fn attempt(i: Int) -> Option[Failure] {
+fn attempt(i: Int) -> Result[(), Failure] {
   {
     _ = step(i)
-    None
+    Ok(())
   } escape {
-    NotFound(id:)     -> Some(Missing(NotFound(id:)))
-    DbError(message:) -> Some(Db(DbError(message:)))
+    NotFound(id:)     -> Err(Missing(NotFound(id:)))
+    DbError(message:) -> Err(Db(DbError(message:)))
   }
 }
 
@@ -63,12 +63,12 @@ error enum Failure = NotFound | DbError derive Show, Encode, Decode
 
 error Aggregate(errors: List[Failure]) derive Show, Encode, Decode
 
-fn attempt(i: Int) -> Option[Failure] {
+fn attempt(i: Int) -> Result[(), Failure] {
   {
     _ = step(i)
-    None
+    Ok(())
   } escape {
-    Failure(f) -> Some(f)
+    Failure(f) -> Err(f)
   }
 }
 
