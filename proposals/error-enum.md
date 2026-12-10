@@ -108,7 +108,7 @@ error_decl = "error" type_name ( [ "(" [ fields ] ")" ] | "=" type_ref { "|" typ
 - What follows the name tells the two forms apart: `(` or nothing declares an error, as today, and `=` declares a named error set. `=` cannot follow the name of an error declaration today, so no program that parses today changes meaning.
 - Each `type_ref` names an error or another named error set (a member). A named error set has no type parameters and no fields of its own.
 - A named error set MAY have a single member (`error MyFailure = SyntaxError`). It is still a type of its own, distinct from the member's type, so adding members later does not change what a value of it is.
-- In a `fails` clause the name is the same set as its members, while as the type of a value it is a closed sum of the members, made with `F(e)`. It is not an alias of a type, and the language has no aliases of types.
+- In a `fails` clause the name is the same set as its members, while as the type of a value it is a closed sum of the members, made with `F(e)`. It is therefore not an alias in the sense of the transparent type aliases proposed in issue #375 (`type X = T`, no constructor, no derive, no patterns): it is transparent only as an error set, and as a type it has `F(e)`, derive and patterns, because there is no type of a union for it to stand for.
 - The escape arm `F(f)` and the expression `F(e)` use the existing grammar of patterns (`type_ref "(" pat_args ")"`, `[grammar.pattern]`) and calls.
 
 ### Meaning
