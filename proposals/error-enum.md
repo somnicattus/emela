@@ -130,7 +130,11 @@ error_enum_decl = "error" "enum" type_name "=" type_ref { "|" type_ref } [ deriv
 - `F(e)` makes a value of `F` from `e`, whose type is a member of `F` or an error enum whose members are all members of `F`.
 - `fail f` with `f : F` raises the member error that `f` holds. Its E gets every member of `F`, because which member `f` holds is not known statically (`[error.fail]`).
 - `match` on a value of `F` takes it apart with the constructors of its members: `f match { Timeout(ms:) -> ..., Closed -> ..., QueryFailed(..) -> ... }`. The arms are checked for exhaustiveness over the members. A pattern `G(g)`, where `G` is an error enum whose members are all members of `F`, matches when the member is one of `G`'s and binds it as a value of `G`.
-- An error enum is not an error type in the sense of `[error.decl]`: it cannot instantiate a type parameter that stands for a single error type (`[error.fail]`).
+- A type parameter that stands for a single error type (`[error.fail]`) MAY be instantiated with an error enum. In a `fails` clause the parameter then stands for the members, and `fail` of a value of it raises the member the value holds: `Option.or_fail(opt, Failure(e))` has `fails Failure`. This is the reading of an error enum in each place, so no rule changes for generic code: an escape inside it still removes nothing from the parameter, which is opaque.
+
+#### Visibility
+
+- An error enum adds no rule of visibility. A `pub` function MAY already fail with an error that is not `pub`; a `pub` error enum MAY likewise name members that are not `pub`. Outside the module such a member cannot be written in a pattern (E2104), so a `match` there on the error enum needs `_` for it, and an arm `F(f)` still handles it.
 
 #### escape
 
@@ -160,8 +164,9 @@ Let `members(F)` be the members of the error enum `F`.
 1. In an error set, `F` is `members(F)`.
 2. `F(e)` has type `F` when `e : T` and `T ∈ members(F)`, or `T` is an error enum with `members(T) ⊆ members(F)`.
 3. `fail f` with `f : F` has type `Never`, and adds `members(F)` to E.
-4. In `expr escape { arms }` with `expr : A fails E`, an arm `F(p)` without a guard removes `members(F) ∩ E` from the concrete tags of E, and binds `p` against the value at type `F`.
-5. In `f match { arms }` with `f : F`, an arm whose pattern is a constructor of `T ∈ members(F)` matches the values of `T`, and an arm `G(p)` with `members(G) ⊆ members(F)` matches the values of `members(G)` at type `G`. The arms are exhaustive when they cover every member.
+4. A type parameter `T` for a single error type MAY be instantiated with `F`; `fails T` then becomes `fails members(F)`.
+5. In `expr escape { arms }` with `expr : A fails E`, an arm `F(p)` without a guard removes `members(F) ∩ E` from the concrete tags of E, and binds `p` against the value at type `F`.
+6. In `f match { arms }` with `f : F`, an arm whose pattern is a constructor of `T ∈ members(F)` matches the values of `T`, and an arm `G(p)` with `members(G) ⊆ members(F)` matches the values of `members(G)` at type `G`. The arms are exhaustive when they cover every member.
 
 ## Diagnostics
 
@@ -192,7 +197,8 @@ Let `members(F)` be the members of the error enum `F`.
 2. **A list of `Cause` values** (Motivation 1): works today, but a `Cause` cannot be matched, compared, encoded or decoded, and it also holds defects.
 3. **An error enum with variants of its own, which is one new tag** (`error enum DbFailure { Timeout(ms: Int), Closed }`): handling one variant would not remove anything from E until every variant is handled, raising a value would not give back the original errors, and a variant that wraps an error needs a name of its own. Naming existing errors keeps every error a tag and makes the wrapping implicit.
 4. **Every error as a member of one open `Error` type**, with `e -> ...` binding a value of it in escape: taking a value of it apart needs `match` with `_`, which is never exhaustive, Decode cannot be given to an open type, and raising it would make E "any error". Rejected.
-5. **Built-in generic errors `Failed[F]` and `Aggregate[F]` that wrap an ordinary enum**: errors are identified by their tag names (`[error.decl]`), so `Failed[A]` and `Failed[B]` could not be told apart by an escape arm when one is hidden in an opaque set variable. Rejected.
+5. **A built-in generic `Aggregate[E]` in the standard library**, an error holding `List[E]` for an error or error enum `E`: errors are identified by their tag names (`[error.decl]`), so an escape arm for `Aggregate[A]` could catch an `Aggregate[B]` hidden in an opaque set variable and bind its list at the wrong type. Making it sound needs a rule for generic errors in general, such as allowing at most one instantiation of a generic error in one error set. A program writes its own `error Aggregate(errors: List[Failure])` in one line instead (Motivation 1).
+6. **Built-in generic errors `Failed[F]` and `Aggregate[F]` that wrap an ordinary enum**: errors are identified by their tag names (`[error.decl]`), so `Failed[A]` and `Failed[B]` could not be told apart by an escape arm when one is hidden in an opaque set variable. Rejected.
 
 ## Prior art
 
@@ -203,7 +209,6 @@ Let `members(F)` be the members of the error enum `F`.
 
 - **Taking out a member as a value of its own type**: `match` on a value of `F` destructures a member with its constructor (`NotFound(id:) -> ...`), but no pattern binds the member itself as a value of type `NotFound`. A positional pattern (`NotFound(e)`) already binds the field `id` (`[fn.match]`), and there is no pattern that binds a whole value together with a constructor. A member with fields can be rebuilt from its fields, `fail f` raises it without taking it out, and a member without fields needs nothing. Choices: leave it so; add a pattern that binds the whole value (`NotFound(..) as e`, with the reserved word `as`, `[kw.reserved]`), which would serve every `match`; or give members names after all.
 - **Syntax of the long form**: how `emela fmt` breaks a long member list (`= A` on its own lines with leading `|`, or one line).
-- **A member that is not pub**: whether a `pub` error enum may name an error that is not `pub`. Its members would be in the `fails` of public functions while the error cannot be named outside the module.
 - **Converting with `?`** (a later proposal, after `option-error-operators`, #1034): allow `Result[A, F]` for an error enum `F`, and when the convertible errors of an expression are all members of one error enum in scope unqualified that derives `EscapeToResult`, make `expr?` give `Result[A, F]`. `r!` raises the member as it is, so `x!? == x` holds without wrapping. The single-tag rule of #1034 is tried first, so adding an error enum never changes the meaning of an existing `?`.
 - **Standard library errors**: whether the standard library names its sets of errors with error enums (`Std.Json.decode` raises `SyntaxError | DecodeError`). Left to a separate proposal.
 
