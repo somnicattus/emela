@@ -30,6 +30,66 @@ impl Lower<'_, '_> {
         }
     }
 
+    /// Reports postfix `op` (its token `kind`) in a module that does not enable the experimental
+    /// feature `option-error-operators` (`[intro.experimental]`). The operator is still lowered,
+    /// so that the rest is checked as if the feature were enabled.
+    fn check_operator_enabled(&mut self, node: &SyntaxNode, kind: SyntaxKind, op: &'static str) {
+        if self.r.is_core(self.module)
+            || self
+                .r
+                .modules()
+                .has_feature(self.module, crate::OPTION_ERROR_OPERATORS)
+        {
+            return;
+        }
+        if let Some(token) = child_token(node, kind) {
+            self.error(token.text_range(), DiagnosticKind::DisabledOperator { op });
+        }
+    }
+
+    /// The `T` of `e?T?` (`[error.escape]`), resolved as an error of a fails clause. A type
+    /// parameter is not an error type there (E2106): which error it stands for is not known
+    /// where the escape runs. `None` for `e?`.
+    fn rejoin_error(&mut self, node: &SyntaxNode) -> Option<(Res, Span)> {
+        let name = node
+            .children()
+            .find(|c| matches!(c.kind(), PATH | TYPE_VAR))?;
+        let range = name.text_range();
+        let count = self.r.diagnostic_count();
+        let res = match name.kind() {
+            PATH => match ast::Path::cast(name.clone()) {
+                Some(path) => self.resolve_type_ns(&path, Expected::Error),
+                None => Res::Err,
+            },
+            _ => self.type_var(&name),
+        };
+        // A name of another kind is reported as the name of `?T?`, which belongs to the
+        // experimental feature.
+        for d in self.r.diagnostics_since(count) {
+            if let DiagnosticKind::WrongKind { name, found, .. } = &d.kind {
+                d.kind = DiagnosticKind::RejoinNotError {
+                    name: name.clone(),
+                    found,
+                };
+            }
+        }
+        let res = match res {
+            Res::Def(def) if self.r.def(def).kind == DefKind::TypeParam => {
+                let text = name.text().to_string();
+                self.error(
+                    range,
+                    DiagnosticKind::RejoinNotError {
+                        name: text.into(),
+                        found: DefKind::TypeParam.describe(),
+                    },
+                );
+                Res::Err
+            }
+            res => res,
+        };
+        Some((res, self.span(range)))
+    }
+
     pub(super) fn block(&mut self, block: &ast::BlockExpr) -> ExprId {
         self.expr(block.syntax())
     }
@@ -139,6 +199,16 @@ impl Lower<'_, '_> {
                 ExprKind::Fail(self.child_expr(node, 0))
             }
             ASSERT_EXPR => ExprKind::Assert(self.child_expr(node, 0)),
+            DIVERT_EXPR => {
+                self.check_operator_enabled(node, BANG, "!");
+                ExprKind::Divert(self.child_expr(node, 0))
+            }
+            REJOIN_EXPR => {
+                self.check_operator_enabled(node, QUESTION, "?");
+                let expr = self.child_expr(node, 0);
+                let error = self.rejoin_error(node);
+                ExprKind::Rejoin { expr, error }
+            }
             BLOCK_EXPR => {
                 self.push_scope();
                 let block = self.block_body(node);
@@ -879,32 +949,61 @@ impl Lower<'_, '_> {
             };
             let args = self.supply_args(&label, res);
             let ty_args = self.type_arg_list(label.type_args());
-            let mut by_init_args = None;
-            let mut by_args = Vec::new();
-            let by = supplies.next().and_then(|s| {
-                let p = s.path()?;
-                let res = self.resolve_type_ns(&p, Expected::HandlerOrEffect);
-                by_init_args = self.supply_args(&s, res);
-                by_args = self.type_arg_list(s.type_args());
-                Some((res, self.span(p.syntax().text_range())))
-            });
+            // The right of `by` is read as the left of an item (`[grammar.expr]`): a handler, an
+            // effect, or a handler member (`Source by Files.Open(p)`, `Source by fs.Open(p)`).
+            let by = supplies
+                .next()
+                .and_then(|s| self.supplied(&s, Expected::HandlerOrEffect));
+            let span = self.span(c.text_range());
+            let (by, by_args, by_init_args, by_label, by_cap) = match by {
+                Some(b) => ((b.res, b.name_span), b.ty_args, b.args, b.label, b.cap),
+                None => ((Res::Err, span), Vec::new(), None, None, None),
+            };
             return Some((
                 WithItem {
                     res,
-                    span: self.span(c.text_range()),
+                    span,
                     bind: None,
                     label: None,
                     cap: None,
                     args,
                     ty_args,
-                    by: Some(by.unwrap_or((Res::Err, self.span(c.text_range())))),
+                    by: Some(by),
                     by_args,
                     by_init_args,
+                    by_label,
+                    by_cap,
                 },
                 None,
             ));
         }
         let s = ast::Supply::cast(c.clone())?;
+        let item = self.supplied(&s, Expected::WithItem)?;
+        Some((
+            WithItem {
+                res: item.res,
+                span: item.span,
+                bind: None,
+                label: item.label,
+                cap: item.cap,
+                args: item.args,
+                ty_args: item.ty_args,
+                by: None,
+                by_args: Vec::new(),
+                by_init_args: None,
+                by_label: None,
+                by_cap: None,
+            },
+            None,
+        ))
+    }
+
+    /// What a supply names, as the left of an item of `with` (`expected` is
+    /// `Expected::WithItem`) or as the right of `by` (`Expected::HandlerOrEffect`): a handler, a
+    /// layer, an effect, or a handler member of an effect, of a label or of a capability
+    /// (`[effect.with]`, `[effect.label]`). `None` for a handler member of a capability without
+    /// the name of the member.
+    pub(super) fn supplied(&mut self, s: &ast::Supply, expected: Expected) -> Option<Supplied> {
         // `fs.Open(path)`: the member is looked up in the effect of the capability by type
         // inference.
         if let Some((cap, member)) = s.cap_member() {
@@ -929,44 +1028,34 @@ impl Lower<'_, '_> {
                     span: self.span(range),
                 }
             })?;
-            let args = self.supply_args(&s, Res::Err);
-            return Some((
-                WithItem {
-                    res: Res::Err,
-                    span: self.span(c.text_range()),
-                    bind: None,
-                    label: None,
-                    cap: Some((cap_expr, label)),
-                    args,
-                    ty_args: Vec::new(),
-                    by: None,
-                    by_args: Vec::new(),
-                    by_init_args: None,
-                },
-                None,
-            ));
+            let args = self.supply_args(s, Res::Err);
+            let name_span = TextRange::new(cap.text_range().start(), label.span.range.end());
+            return Some(Supplied {
+                res: Res::Err,
+                span: self.span(s.syntax().text_range()),
+                name_span: self.span(name_span),
+                label: None,
+                cap: Some((cap_expr, label)),
+                args,
+                ty_args: Vec::new(),
+            });
         }
         let p = s.path()?;
         self.member_label = None;
-        let res = self.resolve_type_ns(&p, Expected::WithItem);
+        let res = self.resolve_type_ns(&p, expected);
         let label = self.member_label.take();
-        let args = self.supply_args(&s, res);
+        let args = self.supply_args(s, res);
         let ty_args = self.type_arg_list(s.type_args());
-        Some((
-            WithItem {
-                res,
-                span: self.span(p.syntax().text_range()),
-                bind: None,
-                label,
-                cap: None,
-                args,
-                ty_args,
-                by: None,
-                by_args: Vec::new(),
-                by_init_args: None,
-            },
-            None,
-        ))
+        let span = self.span(p.syntax().text_range());
+        Some(Supplied {
+            res,
+            span,
+            name_span: span,
+            label,
+            cap: None,
+            args,
+            ty_args,
+        })
     }
 
     /// The arguments of init written on an item of `with` or `layer` (`WorkerKv(binding: "KV")`,
@@ -1462,6 +1551,8 @@ fn is_expr(kind: SyntaxKind) -> bool {
             | CALL_EXPR
             | FIELD_EXPR
             | PREFIX_EXPR
+            | DIVERT_EXPR
+            | REJOIN_EXPR
             | BIN_EXPR
             | USE_EXPR
             | FAIL_EXPR
@@ -1534,4 +1625,22 @@ fn pattern_field(path: &ast::Path) -> SmolStr {
         .filter(|a| matches!(a.kind(), FIELD_PAT | NAMED_ARG))
         .find_map(|a| child_token(&a, LOWER_NAME))
         .map_or_else(|| SmolStr::new("n"), |t| token_name(&t).0)
+}
+
+/// What a supply names ([`Lower::supplied`]): the fields of [`WithItem`] for one side of `by`.
+pub(super) struct Supplied {
+    pub(super) res: Res,
+    /// Where the item is written: the whole of `fs.Open(p)` for a handler member of a
+    /// capability, and the path otherwise.
+    pub(super) span: Span,
+    /// Where what it names is written, without the arguments: `fs.Open` and the path. The right
+    /// of `by` is reported here.
+    pub(super) name_span: Span,
+    /// For a handler member named through a label (`Audit.Open(p)`), the label.
+    pub(super) label: Option<DefId>,
+    /// For a handler member of a capability (`fs.Open(p)`), the capability expression and the
+    /// name of the member.
+    pub(super) cap: Option<(ExprId, Label)>,
+    pub(super) args: Option<SupplyArgs>,
+    pub(super) ty_args: Vec<TypeId>,
 }

@@ -135,7 +135,7 @@ impl Lower<'_, '_> {
     }
 
     /// Uppercase names in type positions. Only type parameters are looked up.
-    fn type_var(&mut self, node: &SyntaxNode) -> Res {
+    pub(super) fn type_var(&mut self, node: &SyntaxNode) -> Res {
         let Some(token) = child_token(node, UPPER_NAME) else {
             return Res::Err;
         };
@@ -300,7 +300,8 @@ impl Lower<'_, '_> {
             }
             Expected::Effect => matches!(kind, DefKind::Effect | DefKind::TypeParam),
             Expected::Error => matches!(kind, DefKind::Error | DefKind::TypeParam),
-            // A handler member in a layer is reported by type inference (E4105).
+            // Handlers, layers, and handler members (`E.M(...)`) are allowed in a layer
+            // (`[effect.layer]`).
             Expected::HandlerOrLayer => {
                 matches!(kind, DefKind::Handler | DefKind::Layer | DefKind::Member)
             }
@@ -309,7 +310,10 @@ impl Lower<'_, '_> {
                 DefKind::Handler | DefKind::Layer | DefKind::Effect | DefKind::Member
             ),
             Expected::Label => kind == DefKind::Effect,
-            Expected::HandlerOrEffect => matches!(kind, DefKind::Handler | DefKind::Effect),
+            // A handler member opens a handler to plug into the label (`[effect.label]`).
+            Expected::HandlerOrEffect => {
+                matches!(kind, DefKind::Handler | DefKind::Effect | DefKind::Member)
+            }
             Expected::Trait => kind == DefKind::Trait,
             _ => true,
         };

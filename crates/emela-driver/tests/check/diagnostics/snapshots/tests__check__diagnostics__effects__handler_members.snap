@@ -2,13 +2,14 @@
 source: crates/emela-driver/tests/check/diagnostics/effects.rs
 expression: "render(&analysis.diagnostics, &analysis.sources, false)"
 ---
-error[E4105]: handler member `Open` cannot be an item of layer `Bad`
+error[E4104]: handler member `Open` needs arguments
     ╭─[ src/main.emel:22:3 ]
     │
  22 │   Files.Open
     │   ─────┬────  
     │        ╰────── 
 ────╯
+   = help: write `Files.Open(path: ...)`
 
 error[E4001]: handler `NoOpen` does not implement handler member `Open`
     ╭─[ src/main.emel:25:9 ]
@@ -45,21 +46,12 @@ error[E4106]: handler member `Open` can only be opened in `with` or called in an
 ────╯
    = help: open it as an item of `with`: `with x = Files.Open(...) { ... }`
 
-error[E4105]: handler member `Open` must be bound to a name in `with`
-    ╭─[ src/main.emel:47:8 ]
-    │
- 47 │   with Files.Open("b") { () }
-    │        ─────┬────  
-    │             ╰────── 
-────╯
-   = help: bind it to a name: `x = Files.Open(...)`
-
 error[E4105]: layer `App` cannot be bound to a name: it provides more than one effect
-    ╭─[ src/main.emel:48:12 ]
+    ╭─[ src/main.emel:47:12 ]
     │
- 48 │   with y = App { () }
+ 47 │   with y = App { () }
     │            ─┬─  
     │             ╰─── 
 ────╯
 
-7 errors
+6 errors

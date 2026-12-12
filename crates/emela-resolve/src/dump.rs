@@ -78,6 +78,28 @@ impl Dumper<'_> {
         }
     }
 
+    /// One side of an item of `with`: what it names, the label through which it names a handler
+    /// member, or the capability whose handler member it opens (`WithItem`).
+    fn supplied(
+        &mut self,
+        res: Res,
+        label: Option<DefId>,
+        cap: &Option<(ExprId, Label)>,
+    ) -> String {
+        if let Some((cap, name)) = cap {
+            let cap = match &self.program.exprs[*cap].kind {
+                ExprKind::Path(res) => self.res(*res),
+                _ => "?".to_owned(),
+            };
+            return format!("{cap}.{}", name.name);
+        }
+        let target = self.res(res);
+        match label {
+            Some(label) => format!("{target} (through {})", self.def(label)),
+            None => target,
+        }
+    }
+
     fn res_list(&mut self, items: &[(Res, Span)]) -> String {
         items
             .iter()
@@ -292,14 +314,25 @@ impl Dumper<'_> {
                     .map(|m| {
                         let parens = if m.args.is_some() { "(..)" } else { "" };
                         let ty_args = self.ty_args(&m.ty_args);
-                        format!("{}{ty_args}{parens}", self.res(m.res))
+                        if let Some((cap, label)) = &m.cap {
+                            format!("{}{parens}", self.cap_member_str(*cap, label))
+                        } else {
+                            format!("{}{ty_args}{parens}", self.res(m.res))
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
                 self.line(0, format!("layer {name}{flags} {{ {members} }}"));
+                if !l.params.is_empty() {
+                    self.params(1, &l.params);
+                }
                 for m in &l.members {
                     if let Some(args) = &m.args {
-                        let target = self.res(m.res);
+                        let target = if let Some((cap, label)) = &m.cap {
+                            self.cap_member_str(*cap, label)
+                        } else {
+                            self.res(m.res)
+                        };
                         self.line(1, format!("args {target}"));
                         self.args(2, &args.args);
                     }
@@ -370,6 +403,14 @@ impl Dumper<'_> {
             };
             self.line(depth, format!("type-param {name}{bounds}"));
         }
+    }
+
+    fn cap_member_str(&mut self, cap: ExprId, label: &Label) -> String {
+        let cap = match self.program.exprs[cap].kind {
+            ExprKind::Path(res) => self.res(res),
+            _ => "?".to_owned(),
+        };
+        format!("{cap}.{}", label.name)
     }
 
     fn params(&mut self, depth: usize, params: &[Param]) {
@@ -640,6 +681,20 @@ impl Dumper<'_> {
                 self.line(depth, "fail");
                 self.expr(depth + 1, *e);
             }
+            ExprKind::Divert(e) => {
+                self.line(depth, "divert !");
+                self.expr(depth + 1, *e);
+            }
+            ExprKind::Rejoin { expr, error } => {
+                match error {
+                    Some((res, _)) => {
+                        let res = self.res(*res);
+                        self.line(depth, format!("rejoin ?{res}?"));
+                    }
+                    None => self.line(depth, "rejoin ?"),
+                }
+                self.expr(depth + 1, *expr);
+            }
             ExprKind::Assert(e) => {
                 self.line(depth, "assert");
                 self.expr(depth + 1, *e);
@@ -654,16 +709,7 @@ impl Dumper<'_> {
                 let names = handlers
                     .iter()
                     .map(|item| {
-                        let target = match &item.cap {
-                            Some((cap, name)) => {
-                                let cap = match &self.program.exprs[*cap].kind {
-                                    ExprKind::Path(res) => self.res(*res),
-                                    _ => "?".to_owned(),
-                                };
-                                format!("{cap}.{}", name.name)
-                            }
-                            None => self.res(item.res),
-                        };
+                        let target = self.supplied(item.res, item.label, &item.cap);
                         let bind = match item.bind {
                             Some(local) => format!("{} = ", self.local(local)),
                             None => String::new(),
@@ -672,7 +718,7 @@ impl Dumper<'_> {
                         let label = format!("{bind}{target}{ty_args}{}", parens(&item.args));
                         match item.by {
                             Some((by, _)) => {
-                                let by = self.res(by);
+                                let by = self.supplied(by, item.by_label, &item.by_cap);
                                 let by_args = self.ty_args(&item.by_args);
                                 format!("{label} by {by}{by_args}{}", parens(&item.by_init_args))
                             }

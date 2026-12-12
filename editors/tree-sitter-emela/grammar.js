@@ -327,14 +327,15 @@ module.exports = grammar({
       optional($._modifiers),
       'layer',
       field('name', $.type_identifier),
+      optional(field('parameters', $.parameters)),
       field('body', $.supply_list),
     ),
 
     supply_list: $ => seq(
       '{',
       optional(seq(
-        $.supply,
-        repeat(seq(choice(',', $._newline), $.supply)),
+        choice($.supply, $.member_supply),
+        repeat(seq(choice(',', $._newline), choice($.supply, $.member_supply))),
         optional(choice(',', $._newline)),
       )),
       '}',
@@ -497,6 +498,8 @@ module.exports = grammar({
       $.use_expression,
       $.call_expression,
       $.field_expression,
+      $.divert_expression,
+      $.rejoin_expression,
       $.lambda,
       $._primary_expression,
     ),
@@ -573,6 +576,23 @@ module.exports = grammar({
       field('field', choice($.identifier, $.type_identifier)),
     )),
 
+    // Postfix `!` and `?` / `?T?` (Experimental `option-error-operators`, [grammar.expr]). A line
+    // break never precedes them: the scanner does not continue a line that starts with `!` or `?`
+    // ([lex.continuation]).
+    divert_expression: $ => prec(PREC.postfix, seq(
+      field('value', $._expression),
+      field('operator', '!'),
+    )),
+
+    rejoin_expression: $ => prec.right(PREC.postfix, seq(
+      field('value', $._expression),
+      field('operator', '?'),
+      optional(seq(
+        field('error', choice($.type_reference, $.constant_identifier)),
+        '?',
+      )),
+    )),
+
     arguments: $ => seq(
       '(',
       commaSep(choice($._expression, $.named_argument, $.spread)),
@@ -629,9 +649,11 @@ module.exports = grammar({
       optional(seq('else', field('alternative', choice($.block, $.if_expression)))),
     )),
 
+    // The item list may be enclosed in parentheses, where line breaks continue the list
+    // ([effect.with]). A trailing comma is allowed in both forms.
     with_expression: $ => seq(
       'with',
-      commaSep1($.with_item),
+      choice(commaSep1($.with_item), seq('(', commaSep1($.with_item), ')')),
       field('body', $.block),
     ),
 
@@ -649,15 +671,22 @@ module.exports = grammar({
 
     loop_parameters: $ => seq('(', commaSep($.named_argument), ')'),
 
-    // `src = Files.Open(path)`, `f = fs.Open(path)` ([effect.with]).
+    // `src = Files.Open(path)`, `f = fs.Open(path)` ([effect.with]). The provider after `by` is
+    // read as the item before it: `Source by Files.Open(path)` and `Source by fs.Open(path)`
+    // ([effect.label]).
     with_item: $ => seq(
       optional(seq(field('name', $.identifier), '=')),
       choice($.supply, $.member_supply),
       optional(seq(
         'by',
-        field('provider', $.type_reference),
-        optional(field('type_arguments', $.type_arguments)),
-        optional(field('arguments', $.arguments)),
+        choice(
+          seq(
+            field('provider', $.type_reference),
+            optional(field('type_arguments', $.type_arguments)),
+            optional(field('arguments', $.arguments)),
+          ),
+          field('provider', $.member_supply),
+        ),
       )),
     ),
 

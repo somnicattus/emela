@@ -56,12 +56,27 @@ fn run_impl(files: &[(&str, &str)], core: &[(&str, &str)], deprecated: bool) -> 
     }
     let text_of = |file: &Path| -> &str {
         if let Ok(path) = file.strip_prefix("<core>") {
-            let path = path.to_str().unwrap();
-            return core.iter().find(|(p, _)| *p == path).unwrap().1;
+            return core.iter().find(|(p, _)| Path::new(p) == path).unwrap().1;
         }
-        let path = file.strip_prefix("src").unwrap().to_str().unwrap();
-        files.iter().find(|(p, _)| *p == path).unwrap().1
+        let path = file.strip_prefix("src").unwrap();
+        files.iter().find(|(p, _)| Path::new(p) == path).unwrap().1
     };
+    // A source enables experimental features with lines `# experimental: <name>`
+    // (`[intro.experimental]`).
+    let enabled: Vec<_> = modules
+        .iter()
+        .map(|(id, data)| {
+            let names: Vec<String> = text_of(&data.file)
+                .lines()
+                .filter_map(|line| line.strip_prefix("# experimental: "))
+                .map(|name| name.trim().to_owned())
+                .collect();
+            (id, names)
+        })
+        .collect();
+    for (id, names) in enabled {
+        modules.set_features(id, names);
+    }
     let mut trees = ArenaMap::default();
     let mut import_lists = ArenaMap::default();
     for (id, data) in modules.iter() {
@@ -1893,6 +1908,43 @@ fn open_in(fs: use Files, path: String) -> Int {
     )]));
 }
 
+/// Items that open a handler member without a name, and on the right of `by`
+/// (`[grammar.expr]`, `[effect.with]`, `[effect.label]`): `Files.Open` and `Audit.Open` (through
+/// a label) name the handler member, and `fs.Open` keeps the capability for type inference, on
+/// either side of `by`.
+#[test]
+fn handler_members_without_a_name_and_right_of_by() {
+    insta::assert_snapshot!(run(&[(
+        "main.emel",
+        r##"effect ReadFile {
+  fn read(max: Int) -> Int
+}
+
+effect Files {
+  handler Open(path: String): ReadFile
+}
+
+effect Audit of Files
+
+effect Source of ReadFile
+
+fn open_in(fs: use Files, path: String) -> Int {
+  with Files.Open(path), fs.Open("b"), Audit.Open("c") {
+    file <- ReadFile
+    file.read(1)
+  }
+}
+
+fn plugged(fs: use Files, path: String) -> Int {
+  with Source by Files.Open(path), s = Source by fs.Open("b"), Source by Audit.Open("c") {
+    file <- Source
+    s.read(file.read(1))
+  }
+}
+"##,
+    )]));
+}
+
 /// A name that is not a handler member after an effect, and an inner handler named by its name
 /// outside its init.
 #[test]
@@ -2174,4 +2226,115 @@ handler Fs: Files {
     let out = run_impl(&[("main.emel", src)], &[], true);
     let diagnostics = out.split("== diagnostics\n").nth(1).unwrap_or_default();
     insta::assert_snapshot!(diagnostics);
+}
+
+/// `[effect.layer]`: layer parameters are in scope in the layer's item arguments and `c.M(...)`
+/// receivers; duplicate parameters are E2109; trailing `..` in layer arguments is E2111; label
+/// handler members (`L.M(...)`) are rejected in a layer.
+#[test]
+fn layer_parameters_and_member_items() {
+    let ok = run(&[(
+        "main.emel",
+        r##"effect ReadFile {
+  fn read() -> String
+}
+
+effect Files {
+  handler Open(path: String): ReadFile
+  handler Scratch(): ReadFile
+}
+
+handler MemFiles: Files {
+  handler Open(path: String): ReadFile {
+    init(path: String) { Self(path:) }
+    fn read() { self.path }
+  }
+  handler Scratch(): ReadFile {
+    init { Self }
+    fn read() { "" }
+  }
+}
+
+layer AppFiles(conf: String, fs: use Files) {
+  MemFiles
+  Files.Open(path: conf)
+  fs.Scratch()
+}
+"##,
+    )]);
+    assert!(
+        !ok.contains("== diagnostics"),
+        "expected no diagnostics, got:\n{ok}"
+    );
+    assert!(ok.contains("Main.Files.Open(..)"));
+    assert!(ok.contains("fs#4.Scratch(..)"));
+
+    let errs = run(&[(
+        "main.emel",
+        r##"effect ReadFile {
+  fn read() -> String
+}
+
+effect Files {
+  handler Open(path: String): ReadFile
+}
+
+effect AuditFiles of Files
+
+layer Dup(x: String, x: Int) {
+  Files.Open(path: x)
+}
+
+layer LabelMember(p: String) {
+  AuditFiles.Open(path: p)
+}
+
+fn main() {
+  u = "a"
+  with LabelMember(p: u, ..u) { () }
+}
+"##,
+    )]);
+    let diags = errs.split("== diagnostics\n").nth(1).unwrap_or_default();
+    assert!(
+        diags.contains("`x` is bound twice"),
+        "missing E2109:\n{diags}"
+    );
+    assert!(
+        diags.contains("expected handler or layer, found effect `AuditFiles`"),
+        "missing label member error:\n{diags}"
+    );
+    assert!(
+        diags.contains("layer `LabelMember` cannot be updated"),
+        "missing E2111:\n{diags}"
+    );
+}
+
+/// Experimental `option-error-operators` (`[error.escape]`, `[fn.loop]`): `e!` and `e?` keep
+/// their operand, the `T` of `e?T?` is resolved as an error of a fails clause (a type parameter
+/// or another kind of name is E2106), and a call to the name of a loop expression in the operand
+/// is E3111. Without the feature, each operator is reported (E1109 in the driver).
+#[test]
+fn postfix_divert_and_rejoin() {
+    insta::assert_snapshot!(run(&[
+        (
+            "main.emel",
+            r#"# experimental: option-error-operators
+error Boom
+type User(id: Int)
+
+fn f[E](o: Option[Int], g: fn() -> Int fails Boom) {
+  a = o!
+  b = { o! }?
+  c = g()?Boom?
+  d = g()?User?
+  e = g()?E?
+  loop go(i: 0) {
+    if i > 3 { Some(i) } else { go(i + 1)? }
+  }
+}
+"#,
+        ),
+        ("off.emel", "fn h(o: Option[Int]) {\n  { o! }?\n}\n"),
+    ]));
 }

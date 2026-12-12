@@ -1090,6 +1090,71 @@ fn run() {  # 補．ConsoleLogger だけでは Clock が残る
     ));
 }
 
+/// 8.3 The item list of a `with` in parentheses, one item per line with a trailing comma: the
+/// items provide their effects as without the parentheses, and the named item provides nothing
+/// by name.
+#[test]
+fn spec_8_3_with_parenthesized_items() {
+    insta::assert_snapshot!(render_bodies(
+        r##"
+effect Users {  # 補
+  fn find(id: Int) -> String
+}
+
+effect Kv {  # 補
+  fn get(key: String) -> String
+}
+
+effect Logger {  # 補
+  fn info(msg: String) -> ()
+}
+
+handler PostgresUsers(url: String): Users {  # 補
+  init(url: String, pool_size: Int, timeout_ms: Int) { Self(url:) }
+  fn find(id) { self.url }
+}
+
+handler WorkerKv(binding: String): Kv {  # 補
+  init(binding: String) { Self(binding:) }
+  fn get(key) { self.binding }
+}
+
+handler ConsoleLogger: Logger {  # 補
+  fn info(msg) { () }
+}
+
+fn run_server() -> String uses { Users, Kv } {  # 補
+  users <- Users
+  kv <- Kv
+  "#{users.find(1)} #{kv.get("k")}"
+}
+
+fn serve(db_url: String, kv: String) -> String {  # 補
+  with (
+    PostgresUsers(url: db_url, pool_size: 16, timeout_ms: 5000),
+    WorkerKv(binding: kv),
+    log = ConsoleLogger,
+  ) {
+    run_server()
+  }
+}
+
+fn serve_and_log(db_url: String, kv: String) -> String {  # 補．名前つきの項目は名前で何も与えない
+  with (
+    PostgresUsers(url: db_url, pool_size: 16, timeout_ms: 5000),
+    WorkerKv(binding: kv),
+    log = ConsoleLogger,
+  ) {
+    log.info("start")
+    logger <- Logger
+    logger.info("start")
+    run_server()
+  }
+}
+"##
+    ));
+}
+
 /// 8.3 `with` and invisible effect sets. `with` removes nothing from a parameter function's
 /// invisible set. Writing `uses { Logger, R }` lets `with` remove Logger and passes as
 /// `-> () uses { R }`.
@@ -1277,6 +1342,72 @@ fn catch_all_guarded(c: Bool) -> Int {
 }
 "#
     ));
+}
+
+/// 8.5 `[effect.layer]`: parameterized layers and handler member items in layers.
+#[test]
+fn spec_8_5_layer() {
+    let out = render_bodies(
+        r#"
+effect Config {  # 補
+  fn get(k: String) -> String
+}
+effect Logger {  # 補
+  fn info(msg: String) -> ()
+}
+effect Clock {  # 補
+  fn now() -> Int
+}
+effect Users {  # 補
+  fn count() -> Int
+}
+effect Kv {  # 補
+  fn read(k: String) -> String
+}
+
+handler EnvConfig: Config {  # 補
+  fn get(k) { k }
+}
+handler ConsoleLogger: Logger {  # 補
+  fn info(msg) { () }
+}
+handler SystemClock: Clock {  # 補
+  fn now() { 0 }
+}
+handler PostgresUsers(url: String): Users {  # 補
+  init(url: String) { Self(url:) }
+  fn count() { 1 }
+}
+handler WorkerKv(binding: String): Kv {  # 補
+  init(binding: String) { Self(binding:) }
+  fn read(k) { self.binding }
+}
+
+fn read_db_url() -> String { "postgres://localhost/app" }  # 補
+fn run_server() -> () uses { Config, Logger, Clock, Users, Kv } { () }  # 補
+
+layer AppBase {
+  EnvConfig
+  ConsoleLogger
+  SystemClock
+}
+
+layer AppLive(db_url: String, kv: String) {
+  AppBase
+  PostgresUsers(url: db_url)
+  WorkerKv(binding: kv)
+}
+
+fn main() {
+  url = read_db_url()
+  with AppLive(db_url: url, kv: "cache") { run_server() }
+}
+"#,
+    );
+    assert!(
+        !out.contains("error") && !out.contains("Missing") && !out.contains("Mismatch"),
+        "spec 8.5 example should type-check cleanly:\n{out}"
+    );
 }
 
 /// 8.6 A closure whose R contains the capability of a named item, as the value of the `with`

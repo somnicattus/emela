@@ -181,9 +181,20 @@ typedef struct em_const {
   const char *name;
 } em_const;
 
+/* The part of `em_const_enter` that is not inline: every state, including 2. */
+bool em_const_enter_slow(em_const *c, em_word *out);
 /* Returns true if the caller must evaluate the const (state was 0, now 1). Otherwise the value
- * (dup'ed) or the defect is ready: `*out` has the value, or a defect is pending. */
-bool em_const_enter(em_const *c, em_word *out);
+ * (dup'ed) or the defect is ready: `*out` has the value, or a defect is pending. The generated
+ * accessor calls this at every reference to the const, so the common case (state 2, the value is
+ * ready) is inline and makes no call into the runtime. */
+static inline bool em_const_enter(em_const *c, em_word *out) {
+  if (c->state == 2) {
+    *out = c->value;
+    if (c->ref) em_dup(c->value.p);
+    return false;
+  }
+  return em_const_enter_slow(c, out);
+}
 /* After the evaluation: remembers the value, or the pending defect (annotated with the name). */
 void em_const_leave(em_const *c, em_word value);
 void em_const_release(em_const *c);
@@ -267,6 +278,8 @@ int64_t em_lushr(int64_t a, int32_t by);
 int32_t em_str_eq(em_ref a, em_ref b);
 /* Code point order (the same as UTF-8 byte order): negative, 0 or positive. */
 int32_t em_str_cmp(em_ref a, em_ref b);
+/* `String.length`: the number of grapheme clusters (emela_unicode.c). */
+int32_t em_string_length(em_ref s);
 int32_t em_string_byte_size(em_ref s);
 em_ref em_string_append(em_ref a, em_ref b);
 /* The parts joined in order in one allocation (at least two): each part is borrowed and the result
@@ -276,6 +289,8 @@ int32_t em_string_contains(em_ref s, em_ref sub);
 int32_t em_string_starts_with(em_ref s, em_ref prefix);
 int32_t em_string_ends_with(em_ref s, em_ref suffix);
 em_ref em_string_split(em_ref s, em_ref sep);
+/* `String.chars`: one String per grapheme cluster (emela_unicode.c). */
+em_ref em_string_chars(em_ref s);
 em_ref em_string_join(em_ref parts, em_ref sep);
 em_ref em_string_trim(em_ref s);
 em_ref em_string_code_points(em_ref s);

@@ -402,6 +402,17 @@ pub enum ExprKind {
         arms: Vec<Arm>,
     },
     Fail(ExprId),
+    /// `e!`, the divert operator (Experimental `option-error-operators`, `[error.escape]`): a
+    /// match on the value of `e`, an Option, a Result or a Bool, that fails on its absence.
+    Divert(ExprId),
+    /// `e?` and `e?T?`, the rejoin operator (Experimental `option-error-operators`,
+    /// `[error.escape]`): an escape around `e` that catches one error. `error` is the `T` of
+    /// `e?T?` with where it is written, `Res::Err` when it names no error type (E2106); `None`
+    /// for `e?`.
+    Rejoin {
+        expr: ExprId,
+        error: Option<(Res, Span)>,
+    },
     Assert(ExprId),
     /// A record update `C(f: e, ..base)` (spec 5.3). `ctor` refers to the constructor of
     /// something with a single constructor (a type, an error, or a handler with fields).
@@ -450,12 +461,19 @@ pub struct WithItem {
     /// The type arguments written after `res` (`Memory[Int]`, `[effect.with]`). Empty when none
     /// are written. With `by`, they follow the label, which takes none.
     pub ty_args: Vec<TypeId>,
+    /// The right of `by` (`AuditLog by FileLog`, `[effect.label]`), with where it is written.
+    /// For a handler member of a capability (`Source by fs.Open(p)`), `Res::Err`; see `by_cap`.
     pub by: Option<(Res, Span)>,
     /// Type arguments of an effect or a handler with type parameters right of `by`
     /// (`Counter by State[Int]`, `Hits by Memory[Int](initial: 0)`).
     pub by_args: Vec<TypeId>,
     /// The arguments written after the right of `by` (`AuditLog by FileLog(path: "a.log")`).
     pub by_init_args: Option<SupplyArgs>,
+    /// As `label`, for a handler member named through a label right of `by`
+    /// (`Source by Audit.Open(p)`).
+    pub by_label: Option<DefId>,
+    /// As `cap`, for a handler member of a capability right of `by` (`Source by fs.Open(p)`).
+    pub by_cap: Option<(ExprId, Label)>,
 }
 
 impl WithItem {
@@ -473,6 +491,29 @@ impl WithItem {
         match self.by {
             Some(_) => &self.by_args,
             None => &self.ty_args,
+        }
+    }
+
+    /// Where the supplier ([`Self::supplier`]) is written.
+    pub fn supplier_span(&self) -> Span {
+        self.by.map_or(self.span, |(_, span)| span)
+    }
+
+    /// The label through which the supplier names a handler member ([`Self::label`],
+    /// [`Self::by_label`]).
+    pub fn supplier_label(&self) -> Option<DefId> {
+        match self.by {
+            Some(_) => self.by_label,
+            None => self.label,
+        }
+    }
+
+    /// The capability whose handler member the supplier opens ([`Self::cap`],
+    /// [`Self::by_cap`]).
+    pub fn supplier_cap(&self) -> Option<&(ExprId, Label)> {
+        match self.by {
+            Some(_) => self.by_cap.as_ref(),
+            None => self.cap.as_ref(),
         }
     }
 }
@@ -758,7 +799,9 @@ pub struct HandlerOp {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerItem {
-    /// Handlers or layers.
+    /// The parameters of the layer (`layer AppLive(db_url: String) { ... }`, `[effect.layer]`).
+    pub params: Vec<Param>,
+    /// Handlers, handler members, or layers.
     pub members: Vec<LayerMember>,
 }
 
@@ -766,7 +809,11 @@ pub struct LayerItem {
 pub struct LayerMember {
     pub res: Res,
     pub span: Span,
-    /// The arguments of the handler's init (`WorkerKv(binding: "KV")`).
+    /// A handler member of a capability parameter (`fs.Scratch()`, `[effect.layer]`). When set,
+    /// `res` is `Res::Err`, and type inference looks the member up in the capability's effect.
+    pub cap: Option<(ExprId, Label)>,
+    /// The arguments of the handler's init, handler member, or nested layer
+    /// (`WorkerKv(binding: "KV")`, `AppLive(db_url: url)`).
     pub args: Option<SupplyArgs>,
     /// The type arguments written (`InMemoryRepo[UserId, User]`, `[effect.layer]`). Empty when
     /// none are written.
@@ -840,6 +887,9 @@ pub struct ModuleItems {
     /// in braces, and the Prelude's it does not shadow. A method call looks up the functions of
     /// these traits only (`[type.rules]`). Sorted by definition.
     pub traits: Vec<DefId>,
+    /// The module enables the experimental feature `option-error-operators`, or is part of the
+    /// bundled core (`[intro.experimental]`).
+    pub option_error_operators: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -930,6 +980,22 @@ pub struct EntryExport {
     pub span: Span,
 }
 
+/// [`Program::absence_errors`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AbsenceErrors {
+    /// `Option.Missing`.
+    pub missing: Option<DefId>,
+    /// `Bool.Unmet`.
+    pub unmet: Option<DefId>,
+}
+
+impl AbsenceErrors {
+    /// Whether `def` is one of them.
+    pub fn contains(&self, def: DefId) -> bool {
+        self.missing == Some(def) || self.unmet == Some(def)
+    }
+}
+
 /// Used by type inference to look up built-in types and constructors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prelude {
@@ -938,6 +1004,28 @@ pub struct Prelude {
 }
 
 impl Program {
+    /// The definition `name` of the bundled core module `module` (`Option.Missing`). `None` when
+    /// the core was not read.
+    pub fn core_def(&self, module: &str, name: &str) -> Option<DefId> {
+        self.modules
+            .values()
+            .find(|m| m.is_core && m.name.segments() == [module])?
+            .items
+            .iter()
+            .copied()
+            .find(|&def| self.defs[def].name == name)
+    }
+
+    /// `Option.Missing` and `Bool.Unmet`, the errors that postfix `!` raises on `None` and
+    /// `False` and that postfix `?` catches (Experimental `option-error-operators`,
+    /// `[error.escape]`).
+    pub fn absence_errors(&self) -> AbsenceErrors {
+        AbsenceErrors {
+            missing: self.core_def("Option", "Missing"),
+            unmet: self.core_def("Bool", "Unmet"),
+        }
+    }
+
     /// Constructors such as `Some` can be looked up too.
     pub fn prelude_def(&self, name: &str) -> Option<DefId> {
         self.prelude
@@ -1046,7 +1134,10 @@ impl Program {
                     out.push(arm.body);
                 }
             }
-            ExprKind::Fail(e) | ExprKind::Assert(e) => out.push(*e),
+            ExprKind::Fail(e)
+            | ExprKind::Assert(e)
+            | ExprKind::Divert(e)
+            | ExprKind::Rejoin { expr: e, .. } => out.push(*e),
             ExprKind::Update { ctor, fields, base } => {
                 out.push(*ctor);
                 out.extend(fields.iter().map(|f| f.value));
@@ -1055,6 +1146,7 @@ impl Program {
             ExprKind::With { handlers, body } => {
                 for item in handlers {
                     out.extend(item.cap.as_ref().map(|(cap, _)| *cap));
+                    out.extend(item.by_cap.as_ref().map(|(cap, _)| *cap));
                     for args in [&item.args, &item.by_init_args].into_iter().flatten() {
                         out.extend(args.args.iter().map(|a| a.value));
                     }

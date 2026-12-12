@@ -160,6 +160,8 @@ pub enum DiagnosticKind {
     MissingLocalFnParamType { param: SmolStr },
     /// A parameter of a handler's init without a type (E3006, `[effect.handler]`).
     MissingInitParamType { handler: SmolStr, param: SmolStr },
+    /// A parameter of a layer without a type (E3006, `[effect.layer]`).
+    MissingLayerParamType { layer: SmolStr, param: SmolStr },
     /// E3102, spec 6.5. `missing` holds examples of missing values (`Rect(_, _)`).
     NonExhaustiveMatch { missing: Vec<SmolStr> },
     /// A binding pattern that can fail (E3108, spec 6.3). `missing` holds examples of values that
@@ -192,6 +194,29 @@ pub enum DiagnosticKind {
     UnraisedError { error: SmolStr },
     /// An `escape` arm `_` on an expression whose E is empty (W3201, `[diag.list]`). A warning.
     NoErrorRaised,
+    /// The operand of postfix `!` is not an Option, a Result, a Bool or Never, or its type is
+    /// not determined when inference of the definition finishes (E3204, Experimental
+    /// `option-error-operators`, `[type.rules]`).
+    DivertOperand { found: Ty },
+    /// The E of the operand of postfix `?` has neither `Option.Missing` nor `Bool.Unmet` as a
+    /// concrete tag (E3205, Experimental `option-error-operators`). `errors` are its concrete
+    /// tags, for the message and the help that suggests `?T?`.
+    RejoinNothing { errors: Vec<SmolStr> },
+    /// The E of the operand of postfix `?` has both `Option.Missing` and `Bool.Unmet` (E3206,
+    /// Experimental `option-error-operators`).
+    RejoinAmbiguous,
+    /// Postfix `?` catches `Bool.Unmet` from an operand whose type is not `()` or `Never` (E3207,
+    /// Experimental `option-error-operators`).
+    RejoinUnmetValue { found: Ty },
+    /// `?T?` on an operand that never raises `T` (W3201, Experimental `option-error-operators`).
+    /// A warning.
+    RejoinUnraised { error: SmolStr },
+    /// The second type argument of `Result` is not a single error type (E3202, Experimental
+    /// `option-error-operators`, `[api.result]`).
+    ResultNotError { found: Ty },
+    /// `Option.Missing` or `Bool.Unmet` (`error`) in the E of a public declaration `decl` (W3203,
+    /// Experimental `option-error-operators`, `[error.fails]`). A warning.
+    PublicAbsence { error: SmolStr, decl: SmolStr },
     /// A label item of `with` (`with L`, `L by P`) whose provided effect the body never uses
     /// (W4201, issue #255). `label` is the label written. Only when the body's R is fully known
     /// (no sets with unknown contents).
@@ -238,18 +263,14 @@ pub enum DiagnosticKind {
         ops: Vec<SmolStr>,
         members: Vec<SmolStr>,
     },
-    /// A handler member written as an item of `with` without `x =` (E4105, `[effect.with]`).
-    UnboundMemberItem { member: SmolStr, effect: SmolStr },
-    /// A handler member whose init takes parameters, written as an item of `with` without
-    /// arguments (E4104, `[effect.with]`). `effect` is the effect as written: the label for
-    /// `Audit.Open`. `params` are the parameters' names.
+    /// A handler member whose init takes parameters, written as an item of `with` or on the
+    /// right of `by` without arguments (E4104, `[effect.with]`, `[effect.label]`). `effect` is
+    /// the effect as written: the label for `Audit.Open`. `params` are the parameters' names.
     MissingMemberArgs {
         member: SmolStr,
         effect: SmolStr,
         params: Vec<SmolStr>,
     },
-    /// A handler member written as an item of a layer (E4105, `[effect.with]`).
-    MemberInLayer { member: SmolStr, layer: SmolStr },
     /// A layer bound to a name in `with` (E4105, `[effect.with]`): it provides more than one
     /// effect.
     BoundLayer { layer: SmolStr },
@@ -315,6 +336,12 @@ pub enum DiagnosticKind {
         handler: SmolStr,
         params: Vec<SmolStr>,
     },
+    /// A layer with parameters, written without arguments as an item of a `with` or of another
+    /// `layer` (E4104, `[effect.layer]`). `params` are the parameters' names.
+    MissingLayerArgs {
+        layer: SmolStr,
+        params: Vec<SmolStr>,
+    },
     /// Arguments written for something that takes none (E4104, `[effect.handler]`): a handler
     /// whose init takes no parameters (`with H()` included), a layer, or a label. `kind` names
     /// what it is (`handler`, `layer`, `label`).
@@ -324,13 +351,15 @@ pub enum DiagnosticKind {
         handler: SmolStr,
         errors: Vec<SmolStr>,
     },
-    /// Two handlers in a layer provide the same effect (E4102, spec 8.5). `first` is the one
-    /// listed first. If the same handler is listed twice, `first` and `second` are the same.
+    /// Two items (handlers or handler members) in a layer provide the same effect (E4102,
+    /// `[effect.layer]`). `first` is the one listed first. If the same handler or handler member
+    /// is listed twice, `first` and `second` are the same, and `is_member` distinguishes them.
     DuplicateLayerEffect {
         layer: SmolStr,
         effect: SmolStr,
         first: SmolStr,
         second: SmolStr,
+        is_member: bool,
     },
     /// Layers include each other in a cycle (E4103, spec 8.5). `cycle` names the layers along the
     /// cycle, repeating the first one at the end.
@@ -651,6 +680,8 @@ impl DiagnosticKind {
             DiagnosticKind::UnreachableArm
                 | DiagnosticKind::UnraisedError { .. }
                 | DiagnosticKind::NoErrorRaised
+                | DiagnosticKind::RejoinUnraised { .. }
+                | DiagnosticKind::PublicAbsence { .. }
                 | DiagnosticKind::UnusedLabelProvider { .. }
                 | DiagnosticKind::UnusedDerive { .. }
                 | DiagnosticKind::MainValueDiscarded { .. }

@@ -119,6 +119,19 @@ fn 空のファイルとコメントだけのファイル() {
 }
 
 #[test]
+fn layer_params_and_member_items() {
+    let src = "layer AppBase() { EnvConfig }\n\nlayer AppLive(db_url: String, kv: String) {\n  AppBase\n  PostgresUsers(url: db_url)\n  WorkerKv(binding: kv)\n}\n\nlayer AppFiles(conf: String, fs: use Files) {\n  MemFiles\n  Files.Open(path: conf)\n  fs.Scratch()\n}\n";
+    let out = check("layer_params", src, 100);
+    assert_eq!(out, src);
+    // Narrow width breaks the parameter list with the same header rules as `fn`.
+    let narrow = check("layer_params_narrow", src, 30);
+    assert!(
+        narrow.contains("layer AppLive(\n  db_url: String,\n  kv: String,\n) {"),
+        "unexpected narrow output:\n{narrow}"
+    );
+}
+
+#[test]
 fn 改行は_lf_にそろえる() {
     assert_eq!(
         format("fn f() {\r\n  a\r\n}\r\n").unwrap(),
@@ -282,6 +295,128 @@ fn effect_operation_の_uses_節は整形しない() {
     }
 }
 
+/// Wraps `stmts` (lines indented by two) in a function, as the formatter prints it.
+fn in_fn(stmts: &str) -> String {
+    format!("fn a() {{\n{stmts}}}\n")
+}
+
+/// The item list of a with whose header up to `{` fits is put on one line without parentheses
+/// and without a trailing comma, however it was written (`[fmt.wrap]`).
+#[test]
+fn with_の項目は収まれば括弧と末尾のカンマなしで_1_行に置く() {
+    for (srcs, expected) in [
+        (
+            &[
+                "  with (Db, Kv) { run() }\n",
+                "  with (\n    Db,\n    Kv,\n  ) { run() }\n",
+                "  with (\n    Db,\n    Kv\n  ) { run() }\n",
+                "  with Db, Kv, { run() }\n",
+                "  with (Db, Kv,) { run() }\n",
+            ][..],
+            "  with Db, Kv { run() }\n",
+        ),
+        (
+            &[
+                "  with (Db) { run() }\n",
+                "  with Db, { run() }\n",
+                "  with (Db,) { run() }\n",
+                "  with (\n    Db,\n  ) { run() }\n",
+            ][..],
+            "  with Db { run() }\n",
+        ),
+    ] {
+        for src in srcs {
+            assert_eq!(format(&in_fn(src)).unwrap(), in_fn(expected), "{src}");
+        }
+    }
+}
+
+/// A with of two or more items whose header up to `{` does not fit is put in parentheses, one
+/// item per line with a trailing comma, closed with `) {` (`[fmt.wrap]`). The width counts the
+/// `{`.
+#[test]
+fn with_の項目は収まらなければ括弧に入れて_1_行に_1_つ置く() {
+    let wrapped = "  with (\n    Users(url: db_url),\n    log = Console,\n    Audit by Console,\n  ) {\n    run()\n  }\n";
+    for src in [
+        "  with Users(url: db_url), log = Console, Audit by Console {\n    run()\n  }\n",
+        "  with (Users(url: db_url), log = Console, Audit by Console) {\n    run()\n  }\n",
+        wrapped,
+    ] {
+        assert_eq!(
+            format_with_width(&in_fn(src), 40).unwrap(),
+            in_fn(wrapped),
+            "{src}"
+        );
+    }
+    // `  with Db, Kv {` is 15 columns.
+    let src = in_fn("  with Db, Kv {\n    run()\n  }\n");
+    assert_eq!(format_with_width(&src, 15).unwrap(), src);
+    // When the header fits but the line with the body does not, only the body breaks.
+    let one_line = in_fn("  with Db, Kv { run() }\n");
+    for width in [15, 20] {
+        assert_eq!(
+            format_with_width(&one_line, width).unwrap(),
+            src,
+            "width {width}"
+        );
+    }
+    assert_eq!(
+        format_with_width(&src, 14).unwrap(),
+        in_fn("  with (\n    Db,\n    Kv,\n  ) {\n    run()\n  }\n")
+    );
+}
+
+/// A with of a single item whose arguments do not fit breaks the argument list of the item,
+/// without parentheses around the item list (`[fmt.wrap]`).
+#[test]
+fn 項目が_1_つの_with_は引数を折り括弧を足さない() {
+    let expected =
+        in_fn("  with Users(\n    url: db_url,\n    pool_size: 16,\n  ) {\n    run()\n  }\n");
+    for src in [
+        "  with Users(url: db_url, pool_size: 16) {\n    run()\n  }\n",
+        "  with (Users(url: db_url, pool_size: 16)) {\n    run()\n  }\n",
+        "  with (\n    Users(url: db_url, pool_size: 16),\n  ) {\n    run()\n  }\n",
+    ] {
+        assert_eq!(
+            format_with_width(&in_fn(src), 30).unwrap(),
+            expected,
+            "{src}"
+        );
+    }
+}
+
+/// A comment inside `with (...)` breaks the list in parentheses, also for a single item. No
+/// comma is added after a trailing comment when the source has none (`[fmt.wrap]`). A comment
+/// inside the arguments of a single item breaks only those arguments.
+#[test]
+fn with_の括弧の中のコメントは括弧を残して折る() {
+    for src in [
+        "  with (\n    # the store\n    Db,\n  ) {\n    run()\n  }\n",
+        "  with (\n    Db, # the store\n  ) {\n    run()\n  }\n",
+        "  with (\n    Db # the store\n  ) {\n    run()\n  }\n",
+        "  with (\n    Db,\n    Kv # the last\n  ) {\n    run()\n  }\n",
+        "  with (\n    Db,\n    Kv,\n    # after the items\n  ) {\n    run()\n  }\n",
+    ] {
+        assert_eq!(format(&in_fn(src)).unwrap(), in_fn(src), "{src}");
+    }
+    assert_eq!(
+        format(&in_fn("  with ( # the stores\n    Db, Kv) { run() }\n")).unwrap(),
+        in_fn("  with ( # the stores\n    Db,\n    Kv,\n  ) { run() }\n")
+    );
+    assert_eq!(
+        format(&in_fn(
+            "  with (Users(\n    url: db_url, # primary\n  )) { run() }\n"
+        ))
+        .unwrap(),
+        in_fn("  with Users(\n    url: db_url, # primary\n  ) { run() }\n")
+    );
+    // A comment between the parts of an item, outside its own brackets, keeps the parentheses:
+    // without them the line break after it would end the statement (`[lex.continuation]`).
+    let src = in_fn("  with (\n    log = # the console\n      Console,\n  ) {\n    run()\n  }\n");
+    let out = format(&src).unwrap();
+    assert!(out.contains("with (\n"), "{out}");
+}
+
 #[test]
 fn 補間の中は幅で折らない() {
     let src = "fn a() {\n  s = \"#{ f(|x| {\n    x\n  }) }\"\n}\n";
@@ -292,6 +427,25 @@ fn 補間の中は幅で折らない() {
             expected,
             "width {width}"
         );
+    }
+}
+
+/// An empty sequence has no element to put on its own line (`[fmt.wrap]`), so `()` is never
+/// broken, even when the line it is on does not fit. The sequence that does not fit breaks instead.
+#[test]
+fn 空の引数列は割らない() {
+    let expected = "fn main() {\n  chars = [\n    List.range(0x20, 0x7F),\n    [0xE9, 0x3042, 0x1F600],\n    List.range(0x00, 0x20),\n    [0x7F],\n  ].flatten().map(|c| c + 1)\n  dbg(chars)\n}\n";
+    let one_line = "fn main() {\n  chars = [List.range(0x20, 0x7F), [0xE9, 0x3042, 0x1F600], List.range(0x00, 0x20), [0x7F]].flatten().map(|c| c + 1)\n  dbg(chars)\n}\n";
+    assert_eq!(format(one_line).unwrap(), expected);
+    // A line starting with `.` continues the previous one (`[lex.continuation]`).
+    let before_dot = "fn main() {\n  chars = [List.range(0x20, 0x7F), [0xE9, 0x3042, 0x1F600], List.range(0x00, 0x20), [0x7F]]\n    .flatten()\n    .map(|c| c + 1)\n  dbg(chars)\n}\n";
+    assert_eq!(format(before_dot).unwrap(), expected);
+    // With nothing else to break, the line is left over the width.
+    let long = format!("fn main() {{\n  x = {}.f()\n}}\n", "a".repeat(100));
+    assert_eq!(format(&long).unwrap(), long);
+    for width in WIDTHS {
+        let out = format_with_width("fn main() {\n  aaaa.f().g()\n}\n", *width).unwrap();
+        assert!(!out.contains("(\n"), "width {width}:\n{out}");
     }
 }
 
@@ -356,7 +510,19 @@ fn rebreak(src: &str, seeds: &[u8]) -> String {
                 && !matches!(
                     k,
                     PIPE_GT | STRING_QUOTE | TRIPLE_QUOTE | STRING_TEXT | INTERP_START
-                ) =>
+                )
+                // A line break never precedes postfix `?` and `!`, nor the name or the closing
+                // `?` of `?T?` (`[fn.operator]`): one there changes the reading.
+                && !(k == QUESTION
+                    || (k == BANG
+                        && matches!(
+                            prev,
+                            Some(
+                                R_PAREN | R_BRACK | R_BRACE | LOWER_NAME | UPPER_NAME
+                                    | TYPE_NAME | INT | FLOAT | STRING_QUOTE | BANG | QUESTION
+                            )
+                        ))
+                    || (prev == Some(QUESTION) && matches!(k, TYPE_NAME | UPPER_NAME))) =>
             {
                 out.push('\n');
                 out.push_str(text);

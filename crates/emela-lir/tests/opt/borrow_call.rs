@@ -513,6 +513,44 @@ fn main() {
     check(&m);
 }
 
+/// Builtins that only read an argument (`Array.get`, `Array.size`, `String.length`,
+/// `String.contains`) leave the parameter borrowable; whatever signature inference keeps, the
+/// counting stays balanced.
+#[test]
+fn read_only_builtins_keep_their_arguments_borrowable_and_balanced() {
+    let src = "\
+import Std.Array.{Array}
+
+fn last(a: Array[Int]) -> Option[Int] {
+  Array.get(a, Array.size(a) - 1)
+}
+
+fn has(s: String, t: String) -> Int {
+  if String.contains(s, t) { String.length(s) } else { 0 }
+}
+
+fn main() {
+  a = Array.from_list([1, 2])
+  x = last(a)
+  y = last(a)
+  s = \"abc\"
+  dbg((x, y, a, has(s, \"b\"), has(s, \"z\"), s))
+}
+";
+    let mut m = staged(src);
+    let last = function(&m, "last");
+    let has = function(&m, "has");
+    let facts = borrow::analyze(&m)
+        .known()
+        .expect("a well-formed module has borrow facts");
+    assert_eq!(facts.borrowed_params[&last], vec![true]);
+    assert_eq!(facts.borrowed_params[&has], vec![true, true]);
+
+    insert_borrow_signature(&mut m);
+    insert_rc(&mut m);
+    check(&m);
+}
+
 /// A list parameter that the function only reads. A list is a heap reference on both backends, so
 /// the call-site `dup` that the flag removes is visible in the emitted code as well as here.
 const LIST_FIRST: &str = "\
@@ -757,4 +795,131 @@ fn a_tree_insert_that_stores_every_view_is_owned() {
     );
     insert_rc(&mut m);
     check(&m);
+}
+
+/// C2: a caller that passes a value it does not own (here `run` passes `xs`, a counted view of its
+/// tuple parameter) would `dup` it for an owned call. `wrap` reads no view out of its parameter (it
+/// only passes it on at `check`'s borrowed position), so the callee alone saves nothing, but the
+/// caller's `dup`/`drop` pair is what the borrow removes, and the position is kept.
+const WRAP_A_VIEW: &str = "\
+fn check(xs: List[Int]) -> Int {
+  xs match {
+    [] -> 0
+    [x, ..rest] -> x + check(rest)
+  }
+}
+
+fn wrap(xs: List[Int]) -> Int { check(xs) + 1 }
+
+fn run(h: (Int, List[Int])) -> Int {
+  (_, xs) = h
+  wrap(xs)
+}
+
+fn main() {
+  h = (0, [1, 2, 3])
+  dbg(run(h))
+  dbg(run(h))
+}
+";
+
+#[test]
+fn a_callee_without_views_passed_a_callers_view_keeps_its_borrow() {
+    let mut m = staged(WRAP_A_VIEW);
+    let wrap = function(&m, "wrap");
+    let run = function(&m, "run");
+    let param = m.functions[wrap].params[0];
+    insert_borrow_signature(&mut m);
+    assert_eq!(
+        m.functions[wrap].borrowed,
+        vec![true],
+        "the caller passes a view it does not own, so the borrow removes its `dup`"
+    );
+    assert_eq!(
+        m.functions[run].borrowed,
+        vec![true],
+        "`run` keeps its borrow for the view it passes at a borrowed position"
+    );
+    insert_rc(&mut m);
+    check(&m);
+    assert!(
+        !has_drop(&m, wrap, param),
+        "the callee does not drop a borrowed parameter"
+    );
+
+    // Through the pipeline, rc cleanup removes the `dup`/`drop` pair around the borrowed call.
+    let mut m = flow(&[("main.emel", WRAP_A_VIEW)], Roots::Exported);
+    to_heap_with_options(&mut m, true, borrow_options());
+    check(&m);
+    let wrap = function(&m, "wrap");
+    let run = function(&m, "run");
+    let arg = call_arg(&m, run, wrap, 0);
+    assert!(
+        !has_dup(&m, run, arg),
+        "the caller does not dup the view it passes at a borrowed position:\n{}",
+        dump(&m)
+    );
+}
+
+/// C2: the same callee called only with an owned temporary. No caller would `dup` the argument
+/// and the callee reads no view out of the parameter, so the borrow only moves a drop and the
+/// position is cleared.
+const WRAP_A_TEMPORARY: &str = "\
+fn check(xs: List[Int]) -> Int {
+  xs match {
+    [] -> 0
+    [x, ..rest] -> x + check(rest)
+  }
+}
+
+fn wrap(xs: List[Int]) -> Int { check(xs) + 1 }
+
+fn main() {
+  dbg(wrap([1, 2, 3]))
+}
+";
+
+#[test]
+fn a_callee_without_views_passed_only_owned_temporaries_is_owned() {
+    let mut m = staged(WRAP_A_TEMPORARY);
+    let wrap = function(&m, "wrap");
+    let check_fn = function(&m, "check");
+    insert_borrow_signature(&mut m);
+    assert!(
+        m.functions[wrap].borrowed.is_empty(),
+        "no caller passes a value it does not own, so the borrow removes no `dup`"
+    );
+    assert_eq!(
+        m.functions[check_fn].borrowed,
+        vec![true],
+        "`check` still keeps its borrow for its own unconsumed view"
+    );
+    insert_rc(&mut m);
+    check(&m);
+}
+
+/// C2: a caller that passes a view it does not own does not justify borrowing a callee that reads
+/// views out of the parameter and stores every one. Under the owned convention Perceus can reuse
+/// the node in place, which the caller's `dup` does not outweigh.
+#[test]
+fn a_tree_insert_passed_a_callers_view_stays_owned() {
+    let src = format!(
+        "{}\nfn grow(p: (Int, Tree)) -> Tree {{\n  (_, t) = p\n  insert(t, 5)\n}}\n",
+        INSERT.replace("dbg(depth(v))", "dbg(depth(v))\n  dbg(depth(grow((0, v))))")
+    );
+    let mut m = staged(&src);
+    let insert_fn = function(&m, "insert");
+    let grow = function(&m, "grow");
+    insert_borrow_signature(&mut m);
+    assert!(
+        m.functions[insert_fn].borrowed.is_empty(),
+        "every view of the node is stored, so a caller's `dup` does not justify the borrow"
+    );
+    let arg = call_arg(&m, grow, insert_fn, 0);
+    insert_rc(&mut m);
+    check(&m);
+    assert!(
+        has_dup(&m, grow, arg),
+        "`grow` dups the view it passes at the owned position"
+    );
 }

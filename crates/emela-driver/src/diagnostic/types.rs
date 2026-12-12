@@ -13,6 +13,11 @@ use crate::diagnostic::code;
 use crate::source::FileId;
 use crate::target::Target;
 
+/// The note of the diagnostics of the experimental feature `option-error-operators`
+/// (`[intro.experimental]`).
+pub(crate) const OPTION_ERROR_OPERATORS_NOTE: &str =
+    "experimental feature `option-error-operators`";
+
 impl Diagnostic {
     /// E4405: a capability leaves what made it (`[effect.escape]`, `[diag.list]`).
     pub fn from_capability_leak(
@@ -371,6 +376,11 @@ impl Diagnostic {
                 Some(code::MISSING_PARAM_TYPE),
                 format!("parameter `{param}` of the `init` of `{handler}` needs a type"),
             ),
+            TypeDiagnosticKind::MissingLayerParamType { layer, param } => (
+                Severity::Error,
+                Some(code::MISSING_PARAM_TYPE),
+                format!("parameter `{param}` of layer `{layer}` needs a type"),
+            ),
             TypeDiagnosticKind::NonExhaustiveMatch { missing } => (
                 Severity::Error,
                 Some(code::NON_EXHAUSTIVE_MATCH),
@@ -722,14 +732,6 @@ impl Diagnostic {
                     ),
                 )
             }
-            TypeDiagnosticKind::UnboundMemberItem { member, effect } => {
-                help = Some(format!("bind it to a name: `x = {effect}.{member}(...)`"));
-                (
-                    Severity::Error,
-                    Some(code::MEMBER_ITEM_FORM),
-                    format!("handler member `{member}` must be bound to a name in `with`"),
-                )
-            }
             TypeDiagnosticKind::MissingMemberArgs {
                 member,
                 effect,
@@ -743,11 +745,6 @@ impl Diagnostic {
                     format!("handler member `{member}` needs arguments"),
                 )
             }
-            TypeDiagnosticKind::MemberInLayer { member, layer } => (
-                Severity::Error,
-                Some(code::MEMBER_ITEM_FORM),
-                format!("handler member `{member}` cannot be an item of layer `{layer}`"),
-            ),
             TypeDiagnosticKind::BoundLayer { layer } => (
                 Severity::Error,
                 Some(code::MEMBER_ITEM_FORM),
@@ -917,6 +914,15 @@ impl Diagnostic {
                     format!("handler `{handler}` needs arguments for its `init`"),
                 )
             }
+            TypeDiagnosticKind::MissingLayerArgs { layer, params } => {
+                let args: Vec<String> = params.iter().map(|p| format!("{p}: ...")).collect();
+                help = Some(format!("write `{layer}({})`", args.join(", ")));
+                (
+                    Severity::Error,
+                    Some(code::INIT_ARGS_MISMATCH),
+                    format!("layer `{layer}` needs arguments"),
+                )
+            }
             TypeDiagnosticKind::UnexpectedInitArgs { name, kind } => {
                 help = Some(format!("write `{name}` without parentheses"));
                 (
@@ -943,9 +949,15 @@ impl Diagnostic {
                 effect,
                 first,
                 second,
+                is_member,
             } => {
                 let message = if first == second {
-                    format!("handler `{first}` appears more than once in layer `{layer}`")
+                    let kind = if *is_member {
+                        "handler member"
+                    } else {
+                        "handler"
+                    };
+                    format!("{kind} `{first}` appears more than once in layer `{layer}`")
                 } else {
                     format!(
                         "effect `{effect}` is provided by both `{first}` and `{second}` in layer `{layer}`"
@@ -1384,7 +1396,7 @@ impl Diagnostic {
             ),
             TypeDiagnosticKind::EffectAsType { name } => {
                 help = Some(format!(
-                    "a capability cannot be passed around; take `use {name}` where it is needed, or pass a closure that captures it"
+                    "write `use {name}` for the type of a capability of `{name}`"
                 ));
                 (
                     Severity::Error,
@@ -1521,6 +1533,83 @@ impl Diagnostic {
                 Some(code::AUTO_TRAIT_IMPL),
                 format!("`{trait_name}` is determined automatically and cannot be implemented"),
             ),
+            TypeDiagnosticKind::DivertOperand { found } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                (
+                    Severity::Error,
+                    Some(code::DIVERT_OPERAND),
+                    format!("cannot apply `!` to value of type {}", show(found)),
+                )
+            }
+            TypeDiagnosticKind::RejoinNothing { errors } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                help = errors.first().map(|e| {
+                    format!("to convert `{e}` into `Result`, write `?{e}?`")
+                });
+                let set = if errors.is_empty() {
+                    "{}".to_owned()
+                } else {
+                    errors.join(" | ")
+                };
+                (
+                    Severity::Error,
+                    Some(code::REJOIN_NOTHING),
+                    format!("no error in `fails {set}` can be escaped with `?`"),
+                )
+            }
+            TypeDiagnosticKind::RejoinAmbiguous => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                help = Some(
+                    "say what each of them becomes with `escape { Option.Missing -> ...; \
+                     Bool.Unmet -> ... }`"
+                        .to_owned(),
+                );
+                (
+                    Severity::Error,
+                    Some(code::REJOIN_AMBIGUOUS),
+                    "ambiguous `?`: errors `Option.Missing` and `Bool.Unmet` both support `?`"
+                        .to_owned(),
+                )
+            }
+            TypeDiagnosticKind::RejoinUnmetValue { found } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                (
+                    Severity::Error,
+                    Some(code::REJOIN_UNMET_VALUE),
+                    format!("`?` on `Bool.Unmet` requires `()`, found {}", show(found)),
+                )
+            }
+            TypeDiagnosticKind::RejoinUnraised { error } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                (
+                    Severity::Warning,
+                    Some(code::UNRAISED_ERROR),
+                    format!("error `{error}` is never raised here"),
+                )
+            }
+            TypeDiagnosticKind::ResultNotError { found } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                (
+                    Severity::Error,
+                    Some(code::NOT_AN_ERROR),
+                    format!(
+                        "expected an error type as the second type argument of `Result`, found {}",
+                        show(found)
+                    ),
+                )
+            }
+            TypeDiagnosticKind::PublicAbsence { error, decl } => {
+                note = Some(OPTION_ERROR_OPERATORS_NOTE.to_owned());
+                help = Some(
+                    "return `Option` or `Bool`, or turn it into a named error with `escape`"
+                        .to_owned(),
+                );
+                (
+                    Severity::Warning,
+                    Some(code::PUBLIC_ABSENCE),
+                    format!("error `{error}` is in the public signature of `{decl}`"),
+                )
+            }
         };
         let mut out = Diagnostic::new(severity, message);
         if let Some(code) = code {
@@ -1545,8 +1634,8 @@ impl Diagnostic {
 /// The help of E3201 and E4301 in the arguments of a layer item (`[effect.layer]`).
 fn layer_arg_help(arg: &emela_types::LayerArg) -> String {
     format!(
-        "the arguments in a layer must be pure; to pass this value, list `{}` after the layer: `with {}, {}(...) {{ ... }}`",
-        arg.handler, arg.layer, arg.handler
+        "the arguments in a layer must be pure; take the value as a parameter of `{}`, or list `{}` after the layer: `with {}, {}(...) {{ ... }}`",
+        arg.layer, arg.handler, arg.layer, arg.handler
     )
 }
 
@@ -1617,5 +1706,111 @@ fn host_entry(context: &EffectContext) -> Option<String> {
         EffectContext::Export { name, hosts } if !hosts.is_empty() => Some(format!("`{name}`")),
         EffectContext::Export { .. } => Some("the host of an exported function".to_owned()),
         EffectContext::Declared | EffectContext::Const | EffectContext::LayerArg(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::{Input, MemoryFiles, Typecheck, check, render};
+
+    #[test]
+    fn layer_parameters_and_member_diagnostics() {
+        let src = r#"error Boom
+
+effect ReadFile {
+  fn read() -> String
+}
+
+effect Files {
+  handler Open(path: String): ReadFile
+}
+
+handler FixedRead: ReadFile {
+  fn read() { "x" }
+}
+
+fn failing() -> String fails Boom {
+  fail Boom
+}
+
+layer Untyped(db_url) {
+  FixedRead
+}
+
+layer AppBase {
+  FixedRead
+}
+
+layer AppLive(db_url: String, kv: String) {
+  Files.Open(path: db_url)
+}
+
+layer DupWithMember {
+  FixedRead
+  Files.Open(path: "a")
+}
+
+layer DupMemberTwice {
+  Files.Open(path: "a")
+  Files.Open(path: "b")
+}
+
+layer MissingMemberArgs {
+  Files.Open
+}
+
+layer ImpureArg {
+  Files.Open(path: failing())
+}
+
+fn f() {
+  u = "a"
+  with AppLive { () }
+  with AppBase() { () }
+  with AppLive(db_url: u, kv: u, ..u) { () }
+}
+"#;
+        let files = MemoryFiles::new([("main.emel", src)]);
+        let input = Input::resolve(&files, Path::new("main.emel")).expect("input resolves");
+        let (analysis, _) = check(&files, &input, &mut Typecheck::default());
+        let rendered = render(&analysis.diagnostics, &analysis.sources, false);
+        assert!(
+            rendered.contains("error[E3006]: parameter `db_url` of layer `Untyped` needs a type"),
+            "missing E3006:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E4104]: layer `AppLive` needs arguments"),
+            "missing E4104 MissingLayerArgs:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("= help: write `AppLive(db_url: ..., kv: ...)`"),
+            "missing E4104 help:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E4104]: layer `AppBase` takes no arguments"),
+            "missing E4104 UnexpectedInitArgs:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E4104]: handler member `Open` needs arguments"),
+            "missing E4104 MissingMemberArgs:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E2111]: layer `AppLive` cannot be updated"),
+            "missing E2111:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E4102]: effect `ReadFile` is provided by both `FixedRead` and `Files.Open` in layer `DupWithMember`"),
+            "missing E4102 DupWithMember:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("error[E4102]: handler member `Files.Open` appears more than once in layer `DupMemberTwice`"),
+            "missing E4102 DupMemberTwice:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("take the value as a parameter of `ImpureArg`, or list `Files.Open` after the layer: `with ImpureArg, Files.Open(...) { ... }`"),
+            "missing updated E3201 help:\n{rendered}"
+        );
     }
 }

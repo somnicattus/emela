@@ -53,6 +53,60 @@ fn main() -> ExitCode {
 /// `string_graphemes` is skipped unless Node's ICU is Unicode 17.x: the JS target segments with
 /// the host's `Intl.Segmenter`, while WASM uses the vendored Unicode 17.0.0 tables (spec 18.1 #18).
 const PROGRAMS: &[(&str, &str)] = &[
+    // Experimental `option-error-operators`: postfix `!` is a match and `fail`, and `?` an
+    // `escape` (`[error.escape]`, `[dyn.order]`); `Result` and its functions and impls.
+    (
+        "option_error_operators",
+        r##"# experimental: option-error-operators
+error Timeout derive Eq, Ord, Show
+
+fn find(id: Int) -> Option[Int] {
+  if id > 0 { Some(dbg(id * 10)) } else { None }
+}
+
+fn both(a: Int, b: Int) -> Option[Int] {
+  {
+    x = find(a)!
+    y = find(b)!
+    x + y
+  }?
+}
+
+fn checked(n: Int) -> () fails Bool.Unmet {
+  (dbg(n) > 0)!
+}
+
+fn all_positive(xs: List[Int]) -> Bool {
+  xs.each(|x| checked(x))?
+}
+
+fn slow(n: Int) -> Int fails Timeout | ParseError {
+  if n > 9 { fail Timeout }
+  Int.parse("#{n}x")
+}
+
+fn main() {
+  dbg(both(1, 2))
+  dbg(both(0, 2))
+  dbg(both(1, 0))
+  dbg(all_positive([1, 2]))
+  dbg(all_positive([1, -2, 3]))
+  dbg(Int.parse("12")?ParseError?)
+  dbg(Int.parse("x")?ParseError?)
+  dbg(slow(1)?ParseError? escape { Timeout -> Ok(0) })
+  dbg(slow(10)?ParseError? escape { Timeout -> Ok(0) })
+  r = Int.parse("7")?ParseError?
+  dbg({ r! + 1 }?ParseError?)
+  dbg((Result.ok(r), Result.err(r), Result.or(r, 0), Result.is_ok(r), Result.is_err(r)))
+  ok: Result[Int, Timeout] = Ok(1)
+  err: Result[Int, Timeout] = Err(Timeout)
+  dbg((ok < err, ok == err, Ok(2) < ok, err, err!?Timeout?))
+  dbg((find(1)!?, find(0)!?, True!?, False!?))
+  dbg(find(0)! escape { Option.Missing -> -1 })
+  ()
+}
+"##,
+    ),
     // `[dyn.error]`: the exit code that main returns, after its output (`[target.wasm.output]`).
     (
         "exit_code",
@@ -722,6 +776,92 @@ fn main() {
 }
 "##,
     ),
+    // `[effect.with]`: the item list in parentheses has the meaning of the list without them.
+    (
+        "with_parenthesized_items",
+        r##"
+effect Log {
+  fn log(msg: String) -> ()
+}
+
+effect Count {
+  fn next() -> Int
+}
+
+handler Tagged(tag: String): Log {
+  init(tag: String) {
+    say("open #{tag}")
+    Self(tag:)
+  }
+
+  release {
+    say("close #{self.tag}")
+  }
+
+  fn log(msg) { say("#{self.tag}: #{msg}") }
+}
+
+handler Counter(start: Int): Count {
+  init(start: Int) {
+    log <- Log
+    log.log("counter from #{start}")
+    Self(start:)
+  }
+
+  release {
+    say("close counter")
+  }
+
+  fn next() { self.start + 1 }
+}
+
+fn say(s: String) { _ = dbg(s) }
+
+fn note(s: String) -> String {
+  say("arg #{s}")
+  s
+}
+
+fn report() uses { Log, Count } {
+  log <- Log
+  count <- Count
+  log.log("next #{count.next()}")
+}
+
+fn number(s: String, n: Int) -> Int {
+  say("arg #{s}")
+  n
+}
+
+# The item list in parentheses has the meaning of the list without them (`[effect.with]`): the
+# arguments are evaluated in the order the items are written, before any init runs; the inits
+# run in the order of the requirements and the releases in the reverse order (`[dyn.with]`); a
+# later item overrides an earlier one, whose arguments are not evaluated; and a named item
+# provides nothing by name.
+fn main() {
+  with (
+    Counter(start: number("one", 3)),
+    Tagged(tag: note("skipped")),
+    Tagged(tag: note("two")),
+  ) {
+    report()
+  }
+  # The same items without parentheses, with a trailing comma.
+  with Counter(start: number("one", 3)), Tagged(tag: note("skipped")), Tagged(tag: note("two")), {
+    report()
+  }
+  with (Tagged(tag: "outer")) {
+    with (
+      named = Tagged(tag: note("named")),
+      Counter(start: number("three", 7))
+    ) {
+      named.log("by the name")
+      report()
+    }
+  }
+}
+"##,
+    ),
     (
         "constants",
         r#"
@@ -1125,6 +1265,18 @@ fn main() {
         "match_guard",
         include_str!("../../emela-codegen-c/tests/programs/match_guard.emel"),
     ),
+    // `[effect.with]`, `[effect.label]`: items that open a handler member without a name and on
+    // the right of `by`, the same program as the JS and C parity tests.
+    (
+        "member_items_without_a_name",
+        include_str!("../../emela-codegen-c/tests/programs/member_items_without_a_name.emel"),
+    ),
+    // `[effect.layer]`, `[dyn.with]`: parameterized layers, nested layers, partial/full
+    // overriding, and handler member items (`E.M(...)`, `c.M(...)`).
+    (
+        "layer_parameters",
+        include_str!("../../emela-codegen-c/tests/programs/layer_parameters.emel"),
+    ),
     // `[api.std.array]`: the same programs as the JS and C parity tests.
     (
         "array",
@@ -1146,6 +1298,11 @@ fn main() {
     (
         "call_order",
         include_str!("../../emela-codegen-c/tests/programs/call_order.emel"),
+    ),
+    // `[api.list]`: the costs of List, and no deeper stack for a longer list.
+    (
+        "list_costs",
+        include_str!("../../emela-codegen-c/tests/programs/list_costs.emel"),
     ),
     // `[task.semaphore]` and `[task.queue]`: the lines of waiting tasks, interruption while
     // waiting, and the end of the group.
@@ -1569,7 +1726,22 @@ fn run_on_with_wasm_options(
     target: Target,
     wasm_options: WasmOptions,
 ) -> Result<Outcome, Box<Analysis>> {
-    let fs = MemoryFiles::new([("app/Pome.toml", ""), ("app/src/main.emel", src)]);
+    // A program enables experimental features with lines `# experimental: <name>`
+    // (`[intro.experimental]`).
+    let manifest: String = src
+        .lines()
+        .filter_map(|line| line.strip_prefix("# experimental: "))
+        .fold(String::new(), |mut out, name| {
+            if out.is_empty() {
+                out.push_str("[experimental]\n");
+            }
+            out.push_str(&format!("{} = true\n", name.trim()));
+            out
+        });
+    let fs = MemoryFiles::new([
+        ("app/Pome.toml", manifest.as_str()),
+        ("app/src/main.emel", src),
+    ]);
     let input = Input::resolve(&fs, Path::new("app")).unwrap();
     let options = RunOptions {
         out_dir: out_dir(&format!("{name}-{target}")),

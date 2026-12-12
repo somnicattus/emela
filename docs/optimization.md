@@ -20,8 +20,9 @@ to observable behaviour. Optimisation never appears in `spec/` as a guarantee.
 Core IR (target-neutral, before monomorphisation)
   1 reductions      β ζ η ι δ, constant folding, algebra
   2 fusion          range / map / fold / filter, Option and Array.get, strings
-  3 loops           unswitching; loop-invariant motion and induction
-                    variables are reserved
+  3 loops           unswitching, removal of loop-invariant loop variables;
+                    loop-invariant motion and induction variables are
+                    reserved
   4 analyses        effects and defects, uses, call graph, ranges
 Monomorphic Core IR (after monomorphisation)
   5 δ stage         one δ-only pass over the monomorphic copies: the rule of
@@ -112,11 +113,11 @@ Every rewrite and analysis keeps the following.
 
 - Preserved: evaluation order (call by value, left to right), the order and count of effects, fail
   edges and where they are caught, suspension points, the order and count of the releases of
-  `with`, drop points, the structure of evidence, and everything observable: stdout, stderr, the
-  exit code and test results.
-- May change: memory use, the number of allocations, when memory is released and when a program
-  runs out of memory; the shape of the IR, code size and compile time within their budgets;
-  running time.
+  `with`, the points at which a drop runs a finalizer or an effect, the structure of evidence, and
+  observable output: stdout, stderr, the exit code and test results.
+- May change: memory use, the number of allocations, when memory is released (the position of an
+  ordinary drop that runs no finalizer or effect), when a program runs out of memory; the shape of
+  the IR, code size and compile time within their budgets; running time.
 - Forbidden: removing, moving or duplicating an effect; removing a defect (division by zero, an
   out-of-bounds access, a failed assertion); moving a computation across the release of a
   `with`; treating a value as pure when a defect does not appear in its type; stating a
@@ -132,7 +133,7 @@ changing behaviour is not.
 | [`crates/emela-core/src/opt/mod.rs`](../crates/emela-core/src/opt/mod.rs) | The Core IR pipeline: the order of the passes, the fixed point, `Stats`, the pass contract, and the δ-only stage after monomorphisation. |
 | [`crates/emela-core/src/opt/reduce/`](../crates/emela-core/src/opt/reduce/) | The reduction kernel: `subst`, `zeta`, `beta`, `eta`, `iota`, `delta`, `fold`, `algebra`, `bounds` and `cse`. |
 | [`crates/emela-core/src/opt/fusion/`](../crates/emela-core/src/opt/fusion/) | The fusion laws: the registry, their order and their budget. |
-| [`crates/emela-core/src/opt/loop/`](../crates/emela-core/src/opt/loop/) | Loop transformations: the unswitch; LICM and induction variables are reserved. |
+| [`crates/emela-core/src/opt/loop/`](../crates/emela-core/src/opt/loop/) | Loop transformations: the unswitch and the removal of loop-invariant loop variables; LICM and induction variables are reserved. |
 | [`crates/emela-core/src/opt/analysis/`](../crates/emela-core/src/opt/analysis/) | The shared Core IR analyses: effects and defects, uses, call graph, ranges. |
 | [`crates/emela-lir/src/opt/mod.rs`](../crates/emela-lir/src/opt/mod.rs) | The LIR stages (`run_flow`, `run_mid`, `run_heap`), `Stats`, the shared analyses. |
 | [`crates/emela-lir/src/opt/analysis/`](../crates/emela-lir/src/opt/analysis/) | The shared LIR analyses: escape, liveness, borrow, ownership. |

@@ -648,17 +648,20 @@ fn main() {
 }
 "#,
     );
-    let env: Vec<String> = (0..20)
-        .map(|i| format!("EMELA_TEST_HUGE_{i}={}", "x".repeat(40 * 1024)))
-        .collect();
+    // Pass the values through the child process environment and inherit them by name (`--env NAME`),
+    // rather than `--env NAME=VALUE`: Windows caps a command line at 32,767 UTF-16 code units, and
+    // each value stays below 32 KiB so `GetEnvironmentVariableW` can read it.
+    let value = "x".repeat(25 * 1024);
+    let names: Vec<String> = (0..32).map(|i| format!("EMELA_TEST_HUGE_{i}")).collect();
     let run = run_bytes_with_command(
         &out_dir("memory-exhaustion-cabi-realloc"),
         &bytes,
         |command| {
             command.arg("-W").arg("max-memory-size=524288");
             command.arg("-W").arg("trap-on-grow-failure=n");
-            for entry in &env {
-                command.arg("--env").arg(entry);
+            for name in &names {
+                command.env(name, &value);
+                command.arg("--env").arg(name);
             }
         },
     );
@@ -1106,4 +1109,316 @@ fn main() {
         run.stderr,
         "2000\nPoint(x: 1999, y: -1999)\n4000\nPoint(x: 0, y: 0)\n"
     );
+}
+
+#[test]
+fn growing_string_append_coalesces_freed_blocks() {
+    // Appending 1 KiB 50 times produces a 50 KiB string, while the cumulative allocations exceed
+    // 1.2 MiB (> LIMIT). Without coalescing in `G_FREE`, freed blocks > 256 B are never reused and
+    // linear memory grows quadratically into OOM.
+    run_limited(
+        "memory-growing-string-append",
+        r#"
+fn make_chunk(s: String, n: Int) -> String {
+  if n <= 0 { s } else { make_chunk(String.append(s, s), n - 1) }
+}
+
+fn build(acc: String, chunk: String, n: Int) -> String {
+  if n <= 0 { acc } else { build(String.append(acc, chunk), chunk, n - 1) }
+}
+
+fn main() {
+  chunk = make_chunk("a", 10)
+  out = build("", chunk, 50)
+  dbg(String.byte_size(out))
+}
+"#,
+        "51200\n",
+    );
+}
+
+#[test]
+fn growing_bytes_append_coalesces_freed_blocks() {
+    run_limited(
+        "memory-growing-bytes-append",
+        r#"
+import Std.Bytes
+import Std.Bytes.{Bytes}
+
+fn make_chunk(b: Bytes, n: Int) -> Bytes {
+  if n <= 0 { b } else { make_chunk(Bytes.append(b, b), n - 1) }
+}
+
+fn build(acc: Bytes, chunk: Bytes, n: Int) -> Bytes {
+  if n <= 0 { acc } else { build(Bytes.append(acc, chunk), chunk, n - 1) }
+}
+
+fn main() {
+  chunk = make_chunk(Bytes.encode_utf8("a"), 10)
+  out = build(Bytes.empty(), chunk, 50)
+  dbg(Bytes.size(out))
+}
+"#,
+        "51200\n",
+    );
+}
+
+#[test]
+fn growing_array_append_coalesces_freed_blocks() {
+    run_limited(
+        "memory-growing-array-append",
+        r#"
+import Std.Array
+import Std.Array.{Array}
+
+fn build(acc: Array[Int], chunk: Array[Int], n: Int) -> Array[Int] {
+  if n <= 0 { acc } else { build(Array.append(acc, chunk), chunk, n - 1) }
+}
+
+fn main() {
+  chunk = Array.repeat(0, 128)
+  out = build(Array.empty(), chunk, 50)
+  dbg(Array.size(out))
+}
+"#,
+        "6400\n",
+    );
+}
+
+#[test]
+fn small_allocations_split_coalesced_free_blocks() {
+    // Each step grows a > 256 B string via the `str_append` intrinsic (which frees no small
+    // objects into the size-class bins) and allocates a long-lived 32 B `Link` node. Once the
+    // handful of small strings from `make_chunk` are drained, all bins stay empty so `Link` falls
+    // through to `G_FREE`. Without splitting `G_FREE` blocks for small requests, each `Link` pins
+    // an entire coalesced multi-KiB block and the loop runs out of memory.
+    run_limited(
+        "memory-small-splits-large",
+        r#"
+enum Chain {
+  Empty
+  Link(Int, Chain)
+}
+
+fn make_chunk(s: String, n: Int) -> String {
+  if n <= 0 { s } else { make_chunk(String.append(s, s), n - 1) }
+}
+
+fn chain_len(xs: Chain, acc: Int) -> Int {
+  xs match {
+    Empty -> acc
+    Link(_, rest) -> chain_len(rest, acc + 1)
+  }
+}
+
+fn build(acc: String, chunk: String, xs: Chain, n: Int) -> (String, Chain) {
+  if n <= 0 {
+    (acc, xs)
+  } else {
+    next = String.append(acc, chunk)
+    build(next, chunk, Link(n, xs), n - 1)
+  }
+}
+
+fn main() {
+  chunk = make_chunk("a", 10)
+  (out, xs) = build("", chunk, Empty, 50)
+  dbg(String.byte_size(out))
+  dbg(chain_len(xs, 0))
+}
+"#,
+        "51200\n50\n",
+    );
+}
+
+#[test]
+fn coalescing_merges_both_left_and_right_neighbors() {
+    // Allocates three adjacent 64 KiB strings `a`, `b`, `c` (192 KiB total), frees the middle `b`
+    // first and then `a` (right-coalesce into `b`) and `c` (left-coalesce into `a..b`), then
+    // allocates a 160 KiB string `d`. With both directions coalescing, `d` reuses the merged
+    // 192 KiB block (peak ~260 KiB < LIMIT 384 KiB). Disabling either direction leaves at most
+    // 128 KiB contiguous, forcing `d` to bump past LIMIT into OOM.
+    run_limited(
+        "memory-coalesce-left-right",
+        r#"
+fn make_chunk(s: String, n: Int) -> String {
+  if n <= 0 { s } else { make_chunk(String.append(s, s), n - 1) }
+}
+
+fn main() {
+  half = make_chunk("a", 15)
+  a = String.append(half, half)
+  b = String.append(half, half)
+  c = String.append(half, half)
+  sb = String.byte_size(b)
+  sa = String.byte_size(a)
+  sc = String.byte_size(c)
+  d = String.join([half, half, half, half, half], "")
+  sd = String.byte_size(d)
+  dbg(sb + sa + sc + sd)
+}
+"#,
+        "360448\n",
+    );
+}
+
+/// The largest byte length `str_new` accepts: the allocator sizes the block in an i32, so a
+/// length above this would wrap the block size (issue #859).
+const MAX_STR_BYTES: i64 = u32::MAX as i64 - 64;
+
+#[test]
+fn string_lengths_are_checked_and_summed_in_64_bits() {
+    // Interpolation of three pieces lowers to one concatenation, so `main` calls `str_new` with
+    // the sum of their lengths. `str_append` is emitted for every program, and the Bytes import
+    // makes `bytes_concat` reachable.
+    const SRC: &str = r#"
+import Std.Bytes.{Bytes}
+
+fn main() {
+  xs = List.range(0, 40)
+  n = List.length(xs)
+  dbg("value #{n + 1}!")
+  dbg(Bytes.to_hex(Bytes.concat([Bytes.hex("00ff"), Bytes.hex("10")])))
+}
+"#;
+    let bytes = compile_checked(SRC);
+    let core = core_module(&bytes);
+
+    // `str_new` compares the i64 length with the maximum before it sizes the block, and its
+    // branch writes the out-of-memory line and traps. A length that no wasm32 string can hold
+    // must not reach `alloc`.
+    let (str_new_body, ops) = core
+        .bodies
+        .iter()
+        .enumerate()
+        .find(|(_, ops)| {
+            ops.iter()
+                .any(|op| matches!(op, Operator::I64Const { value } if *value == MAX_STR_BYTES))
+        })
+        .expect("no function compares a string length with the maximum");
+    let max = ops
+        .iter()
+        .position(|op| matches!(op, Operator::I64Const { value } if *value == MAX_STR_BYTES))
+        .unwrap();
+    assert_eq!(
+        ops.get(max + 1),
+        Some(&Operator::I64GtU),
+        "the string length is not compared unsigned in 64 bits"
+    );
+    assert!(matches!(ops.get(max + 2), Some(Operator::If { .. })));
+    let trap = (max..)
+        .find(|&i| ops.get(i) == Some(&Operator::Unreachable))
+        .expect("a length above the maximum does not trap");
+    assert!(
+        ops[max..trap]
+            .iter()
+            .any(|op| matches!(op, Operator::Call { .. })),
+        "the length check does not write the out-of-memory line before it traps"
+    );
+
+    let str_new = core.imports.len() as u32 + u32::try_from(str_new_body).unwrap();
+
+    // No call of `str_new` gets an i32 length, above all not the result of an i32 addition: that
+    // is the wrap the check exists for.
+    for body in &core.bodies {
+        for (i, op) in body.iter().enumerate() {
+            if !matches!(op, Operator::Call { function_index } if *function_index == str_new) {
+                continue;
+            }
+            let Some(previous) = i.checked_sub(1).and_then(|i| body.get(i)) else {
+                continue;
+            };
+            assert!(
+                !matches!(
+                    previous,
+                    Operator::I32Add
+                        | Operator::I32Const { .. }
+                        | Operator::I32Load { .. }
+                        | Operator::I32Sub
+                ),
+                "a string length is pushed as an i32: {previous:?}"
+            );
+        }
+    }
+    let i64_add_before_str_new = |ops: &[Operator<'_>]| {
+        ops.iter().enumerate().any(|(i, op)| {
+            matches!(op, Operator::Call { function_index } if *function_index == str_new)
+                && ops.get(i - 1) == Some(&Operator::I64Add)
+        })
+    };
+
+    // A total passed from a local (`str_join`, `bytes_concat`) is the local set from an `i64.add`:
+    // the validator proves that local is an i64, so the sum cannot have wrapped in the i32 an
+    // offset is kept in.
+    let mut local_totals = 0;
+    for body in &core.bodies {
+        for (i, op) in body.iter().enumerate() {
+            if !matches!(op, Operator::Call { function_index } if *function_index == str_new) {
+                continue;
+            }
+            let Some(Operator::LocalGet { local_index }) = body.get(i - 1) else {
+                continue;
+            };
+            local_totals += 1;
+            let add = (0..i - 1)
+                .rev()
+                .find(|&j| body.get(j) == Some(&Operator::I64Add))
+                .expect("a string total passed from a local is not summed in i64");
+            assert_eq!(
+                body.get(add + 1),
+                Some(&Operator::LocalSet {
+                    local_index: *local_index
+                }),
+                "the local passed to `str_new` is not the i64 sum"
+            );
+        }
+    }
+    assert!(
+        local_totals >= 2,
+        "`String.join` and `Bytes.concat` do not both pass an i64 total"
+    );
+
+    // `str_append` sums the two part lengths in 64 bits before it makes the result; it copies in
+    // place with `memory.copy` rather than through `copy_range`.
+    assert!(
+        core.bodies.iter().any(|ops| {
+            i64_add_before_str_new(ops)
+                && ops
+                    .iter()
+                    .any(|op| matches!(op, Operator::MemoryCopy { .. }))
+        }),
+        "`str_append` does not sum the part lengths in 64 bits"
+    );
+
+    // The inlined concatenation reads each part's length, extends it and adds it in 64 bits, then
+    // calls `str_new` with the total. It copies the parts through `copy_range`, a runtime body
+    // that only loads the ranges and runs `memory.copy`.
+    let copy_range = core
+        .bodies
+        .iter()
+        .position(|ops| {
+            ops.iter()
+                .any(|op| matches!(op, Operator::MemoryCopy { .. }))
+                && !ops
+                    .iter()
+                    .any(|op| matches!(op, Operator::LocalSet { .. } | Operator::Call { .. }))
+        })
+        .map(|body| core.imports.len() as u32 + u32::try_from(body).unwrap())
+        .expect("no function copies a range");
+    assert!(
+        core.bodies.iter().any(|ops| {
+            i64_add_before_str_new(ops)
+                && ops.iter().any(
+                    |op| matches!(op, Operator::Call { function_index } if *function_index == copy_range),
+                )
+        }),
+        "the concatenation does not sum the part lengths in 64 bits"
+    );
+
+    // The normal path still prints the string.
+    if wasmtime().is_some() {
+        let run = run_bytes(&out_dir("memory-string-lengths"), &bytes);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(run.stderr, "\"value 41!\"\n\"00ff10\"\n");
+    }
 }

@@ -17,7 +17,7 @@
 //! - Every call that may raise a defect gets a landing that unwinds: direct calls to functions
 //!   that may ([`Function::defects`], found by a fixpoint over the call graph), calls of function
 //!   values and operations (the callee is unknown), and the builtins and concurrency operations
-//!   listed in [`builtin_may_defect`] and [`fiber_may_defect`]. External functions (a host
+//!   listed in [`builtin_call_may_defect`] and [`fiber_may_defect`]. External functions (a host
 //!   exception is a defect, `[ext.exception]`) and suspending functions always may.
 //! - Failure edges get landings of their own ([`OnFail::Handle`]) that break to the block or fail
 //!   the function.
@@ -81,7 +81,7 @@ pub(crate) fn may_defect(m: &Module, v: &Value) -> bool {
             ..
         } => m.functions[*f].defects,
         Value::Call { .. } => true,
-        Value::Builtin { op, .. } => builtin_may_defect(*op),
+        Value::Builtin { op, args } => builtin_call_may_defect(*op, args),
         Value::Fiber { op, .. } => fiber_may_defect(*op),
         Value::Runtime { op, .. } => runtime_may_defect(*op),
         _ => false,
@@ -92,6 +92,26 @@ pub(crate) fn may_defect(m: &Module, v: &Value) -> bool {
 /// interruption as one (spec 11.4).
 fn runtime_may_defect(op: RuntimeOp) -> bool {
     matches!(op, RuntimeOp::Yield | RuntimeOp::YieldPerform)
+}
+
+/// Whether this call of the builtin may raise a defect: [`builtin_may_defect`], except that a
+/// shift raises one only for a negative amount (`[api.int]`), so a shift by a constant amount that
+/// is not negative cannot. Backends rely on it: such a shift has no landing, so they emit it
+/// without the test of the amount.
+pub fn builtin_call_may_defect(op: Builtin, args: &[Operand]) -> bool {
+    let shift = matches!(
+        op,
+        Builtin::IntShiftLeft
+            | Builtin::IntShiftRight
+            | Builtin::IntShiftRightUnsigned
+            | Builtin::Int64ShiftLeft
+            | Builtin::Int64ShiftRight
+            | Builtin::Int64ShiftRightUnsigned
+    );
+    if shift && matches!(args.get(1), Some(Operand::Const(Const::Int(by))) if *by >= 0) {
+        return false;
+    }
+    builtin_may_defect(op)
 }
 
 /// Whether the builtin may raise a defect.
@@ -114,9 +134,6 @@ pub fn builtin_may_defect(op: Builtin) -> bool {
         | Builtin::AssertFail
         // A position out of range (`[api.std.array]`).
         | Builtin::ArraySet
-        // Target c splits by grapheme clusters only ASCII text so far, and an empty separator
-        // that turns up at run time on other text is a defect there.
-        | Builtin::StringSplit
         // Calls the user's function once per element. A defect is not part of the function's
         // type, so a pure `f` can still raise one (spec 16), as it can through a closure call.
         | Builtin::ArrayMapRange => true,
@@ -127,6 +144,7 @@ pub fn builtin_may_defect(op: Builtin) -> bool {
         | Builtin::StringStartsWith
         | Builtin::StringEndsWith
         | Builtin::StringChars
+        | Builtin::StringSplit
         | Builtin::StringJoin
         | Builtin::StringTrim
         | Builtin::StringCodePoints
@@ -331,7 +349,7 @@ fn may_defect_without_flags(v: &Value) -> bool {
             ..
         } => false,
         Value::Call { .. } => true,
-        Value::Builtin { op, .. } => builtin_may_defect(*op),
+        Value::Builtin { op, args } => builtin_call_may_defect(*op, args),
         Value::Fiber { op, .. } => fiber_may_defect(*op),
         Value::Runtime { op, .. } => runtime_may_defect(*op),
         _ => false,

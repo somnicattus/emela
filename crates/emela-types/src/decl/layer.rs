@@ -30,9 +30,10 @@ use crate::ty::{Row, RowElem, Tag, Ty, TyCons, substitute_bound};
 pub enum Supplier {
     Handler(DefId),
     Effect(Tag),
-    /// An item that opens a handler member (`x = Files.Open(p)`, `x = fs.Open(p)`,
-    /// `[effect.with]`). It provides nothing by name; `WithBind::effect` is the effect of the
-    /// capability it binds.
+    /// An item that opens a handler member (`Files.Open(p)`, `fs.Open(p)`, `x = Files.Open(p)`,
+    /// `[effect.with]`), or the right of `by` that opens one (`Source by Files.Open(p)`,
+    /// `[effect.label]`). It provides each effect of effects(M), or the label left of `by`; an
+    /// item bound to a name provides them only through that name ([`Entry::named`]).
     Member {
         member: DefId,
         provider: MemberProvider,
@@ -86,6 +87,24 @@ pub(crate) struct Entry {
     /// The type arguments of a handler with type parameters (`[effect.with]`): `effect` and
     /// `own` are instantiated with them. Empty otherwise.
     pub(crate) ty_args: Vec<Ty>,
+    /// For items expanded from a layer, the chain of `(layer, member)` steps down to this item.
+    pub(crate) layer_path: Vec<(DefId, usize)>,
+    /// For a handler member expanded from a layer, its requirement (`{ E }` or `{ cap }`) after
+    /// substituting capability set parameters.
+    pub(crate) member_uses: Option<Row>,
+    /// For a handler member expanded from a layer, the E of its init.
+    pub(crate) member_fails: Option<Row>,
+}
+
+/// A handler member opened as an item of a layer (`Files.Open(path: conf)` or `fs.Scratch()`,
+/// `[effect.layer]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerMemberOpened {
+    pub member: DefId,
+    pub provider: MemberProvider,
+    pub effects: Vec<Tag>,
+    pub uses: Row,
+    pub fails: Row,
 }
 
 /// The type arguments of the handlers listed in a `with` (`[effect.with]`) and in the layers it
@@ -97,6 +116,28 @@ pub(crate) struct Insts {
     pub(crate) items: Vec<Vec<Ty>>,
     /// Per layer, per member.
     pub(crate) layers: FxHashMap<DefId, Vec<Vec<Ty>>>,
+    /// Per item of the `with`, the handler member it opens, once type inference has found it
+    /// ([`OpenedMember`]). Missing items open none, or one not found yet.
+    pub(crate) members: Vec<Option<OpenedMember>>,
+    /// Per layer, per member, the handler member it opens (if it is a handler member item).
+    pub(crate) layer_members: FxHashMap<DefId, Vec<Option<LayerMemberOpened>>>,
+    /// Per layer, per member, the capability-set arguments passed to a nested layer.
+    pub(crate) layer_cap_args: FxHashMap<DefId, Vec<Vec<Row>>>,
+    /// Per item of the `with`, the capability-set arguments passed to a parameterized layer.
+    pub(crate) with_layer_caps: Vec<Vec<Row>>,
+}
+
+/// The handler member that an item of a `with` opens (`[effect.with]`): what type inference
+/// found for `Files.Open(p)`, `fs.Open(p)` or the right of `by` that opens one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenedMember {
+    pub(crate) member: DefId,
+    pub(crate) provider: MemberProvider,
+    /// effects(M): the effects after the colon of the declaration of M (`[effect.decl]`), in
+    /// the order of the capability type that opening it gives (`Ty::cap`). Their type arguments
+    /// are those that the arguments of the item and the provider determine, as they resolve when
+    /// the item is inferred.
+    pub(crate) effects: Vec<Tag>,
 }
 
 impl Insts {
@@ -131,7 +172,16 @@ impl Insts {
         Insts {
             items: item_args,
             layers,
+            members: Vec::new(),
+            layer_members: FxHashMap::default(),
+            layer_cap_args: FxHashMap::default(),
+            with_layer_caps: Vec::new(),
         }
+    }
+
+    /// The handler member that the `origin`-th item of the `with` opens.
+    pub(crate) fn member(&self, origin: usize) -> Option<&OpenedMember> {
+        self.members.get(origin).and_then(Option::as_ref)
     }
 
     fn of(&self, source: ArgsSource) -> &[Ty] {
@@ -191,6 +241,11 @@ pub struct WithBind {
     /// Whether it provides `effect` by name ([`Entry::named`]). False for a bound item,
     /// including one that opens a handler member.
     pub named: bool,
+    /// Index of the `with` item this bind came from.
+    pub origin: usize,
+    /// For items expanded from a layer, the chain of `(layer, member)` steps from the `with`
+    /// item down to this leaf item. Empty for direct `with` items.
+    pub layer_path: Vec<(DefId, usize)>,
 }
 
 /// The providers of a `with`.
@@ -231,74 +286,245 @@ impl Entry {
         match &self.supplier {
             Supplier::Handler(h) => program.defs[*h].name.clone(),
             Supplier::Effect(t) => program.defs[t.def].name.clone(),
-            Supplier::Member { member, .. } => program.defs[*member].name.clone(),
+            Supplier::Member { member, .. } => match self.args {
+                ArgsSource::Layer { layer, member: idx } => {
+                    layer_member_as_written(program, layer, idx)
+                }
+                ArgsSource::Item(_) => program.defs[*member].name.clone(),
+            },
         }
     }
 }
 
-/// A handler in a layer, flattened ([`flatten`]).
-pub(crate) struct Flat {
-    pub(crate) handler: DefId,
-    /// The index of the name in the layer it came from.
-    pub(crate) origin: usize,
-    /// The layer item that names the handler, which holds the arguments of its init: an item of
-    /// a nested layer for a handler that one brings in.
-    pub(crate) args: ArgsSource,
+/// The item of a layer as written without its arguments, for diagnostics and hover
+/// (`[effect.layer]`, `[lsp.hover]`): `Files.Open`, `fs.Scratch`, or the handler/layer name.
+pub fn layer_member_as_written(program: &Program, layer: DefId, member_idx: usize) -> SmolStr {
+    let Some(Item::Layer(item)) = program.item(layer) else {
+        return SmolStr::default();
+    };
+    let Some(m) = item.members.get(member_idx) else {
+        return SmolStr::default();
+    };
+    if let Some((cap, label)) = &m.cap {
+        let cap = match program.exprs[*cap].kind {
+            emela_resolve::hir::ExprKind::Path(Res::Local(local)) => {
+                program.locals[local].name.clone()
+            }
+            _ => SmolStr::default(),
+        };
+        return SmolStr::new(format!("{cap}.{}", label.name));
+    }
+    let Res::Def(def) = m.res else {
+        return SmolStr::default();
+    };
+    if program.defs[def].kind == DefKind::Member
+        && let Some(owner) = program.defs[def].parent
+    {
+        return SmolStr::new(format!(
+            "{}.{}",
+            program.defs[owner].name, program.defs[def].name
+        ));
+    }
+    program.defs[def].name.clone()
 }
 
-/// The handlers in a layer, flattened in source order. Stops at the second encounter of layers
-/// that include each other.
-pub(crate) fn flatten(program: &Program, layer: DefId) -> Vec<Flat> {
-    fn go(
-        program: &Program,
-        layer: DefId,
-        visiting: &mut Vec<DefId>,
-        out: &mut Vec<(DefId, ArgsSource)>,
-    ) -> bool {
+/// What a flattened layer item provides ([`flatten_items`]).
+#[derive(Clone, Debug)]
+pub(crate) enum FlatKind {
+    Handler(DefId),
+    Member(LayerMemberOpened),
+}
+
+/// A handler or handler member in a layer, flattened ([`flatten_items`]).
+pub(crate) struct Flat {
+    pub(crate) kind: FlatKind,
+    /// The index of the name in the layer it came from.
+    pub(crate) origin: usize,
+    /// The layer item that names the handler or handler member, which holds the arguments of its
+    /// init: an item of a nested layer for one that a nested layer brings in.
+    pub(crate) args: ArgsSource,
+    /// Chain of `(layer, member)` steps from the outermost layer down to this leaf item.
+    pub(crate) path: Vec<(DefId, usize)>,
+    /// Capability-set substitution mapping the leaf layer's `Bound(i)` into the caller's scope
+    /// (`None` means identity — the leaf layer is the outermost layer itself).
+    pub(crate) cap_subst: Option<Vec<Row>>,
+}
+
+/// All handlers and nested layers reachable from `layer`, for dependency ordering in `check.rs`.
+pub(crate) fn flatten_defs(program: &Program, layer: DefId) -> Vec<DefId> {
+    fn go(program: &Program, layer: DefId, visiting: &mut Vec<DefId>, out: &mut Vec<DefId>) {
         if visiting.contains(&layer) {
-            return false;
+            return;
         }
         let Some(Item::Layer(item)) = program.item(layer) else {
-            return true;
+            return;
         };
         visiting.push(layer);
-        for (member, m) in item.members.iter().enumerate() {
+        out.push(layer);
+        for m in &item.members {
             let Res::Def(d) = m.res else {
                 continue;
             };
             match program.item(d) {
-                Some(Item::Handler(_)) => out.push((d, ArgsSource::Layer { layer, member })),
-                Some(Item::Layer(_)) => {
-                    go(program, d, visiting, out);
-                }
+                Some(Item::Handler(_)) => out.push(d),
+                Some(Item::Layer(_)) => go(program, d, visiting, out),
                 _ => {}
             }
         }
         visiting.pop();
-        true
+    }
+    let mut out = Vec::new();
+    go(program, layer, &mut Vec::new(), &mut out);
+    out
+}
+
+/// Composes `outer_subst` with the capability-set arguments `args` passed to a nested layer.
+fn compose_cap_subst(outer_subst: Option<&[Row]>, args: &[Row]) -> Option<Vec<Row>> {
+    match outer_subst {
+        None => Some(args.to_vec()),
+        Some(subst) => Some(
+            args.iter()
+                .map(|r| crate::ty::substitute_row(r, &[], subst))
+                .collect(),
+        ),
+    }
+}
+
+/// Applies an optional capability-set substitution to `row`. Any `Bound(i)` beyond `subst`
+/// (which only happens when a layer's arguments were missing and E4104 was already reported) is
+/// dropped instead of leaking an unbound `'i` into the enclosing `R`.
+fn apply_cap_subst(row: &Row, subst: Option<&[Row]>) -> Row {
+    let Some(s) = subst else {
+        return row.clone();
+    };
+    let mut out = Row::empty();
+    for elem in row.elems() {
+        match elem {
+            RowElem::Bound(i) => {
+                if let Some(r) = s.get(*i as usize) {
+                    out.extend(r);
+                }
+            }
+            other => out.insert(other.clone()),
+        }
+    }
+    out
+}
+
+/// The handlers and handler members in a layer, flattened in source order. Stops at the second
+/// encounter of layers that include each other.
+pub(crate) fn flatten_items<'a>(
+    program: &Program,
+    layer: DefId,
+    initial_caps: Option<&[Row]>,
+    layer_members: &impl Fn(DefId, usize) -> Option<&'a LayerMemberOpened>,
+    layer_cap_args: &impl Fn(DefId, usize) -> &'a [Row],
+) -> Vec<Flat> {
+    #[allow(clippy::too_many_arguments)]
+    fn go<'a>(
+        program: &Program,
+        layer: DefId,
+        origin: usize,
+        visiting: &mut Vec<DefId>,
+        path: &mut Vec<(DefId, usize)>,
+        cap_subst: Option<&[Row]>,
+        layer_members: &impl Fn(DefId, usize) -> Option<&'a LayerMemberOpened>,
+        layer_cap_args: &impl Fn(DefId, usize) -> &'a [Row],
+        out: &mut Vec<Flat>,
+    ) {
+        if visiting.contains(&layer) {
+            return;
+        }
+        let Some(Item::Layer(item)) = program.item(layer) else {
+            return;
+        };
+        visiting.push(layer);
+        for (member, m) in item.members.iter().enumerate() {
+            path.push((layer, member));
+            if let Some(opened) = layer_members(layer, member) {
+                out.push(Flat {
+                    kind: FlatKind::Member(opened.clone()),
+                    origin,
+                    args: ArgsSource::Layer { layer, member },
+                    path: path.clone(),
+                    cap_subst: cap_subst.map(|s| s.to_vec()),
+                });
+                path.pop();
+                continue;
+            }
+            if let Res::Def(d) = m.res {
+                match program.item(d) {
+                    Some(Item::Handler(_)) => out.push(Flat {
+                        kind: FlatKind::Handler(d),
+                        origin,
+                        args: ArgsSource::Layer { layer, member },
+                        path: path.clone(),
+                        cap_subst: cap_subst.map(|s| s.to_vec()),
+                    }),
+                    Some(Item::Layer(_)) => {
+                        let args = layer_cap_args(layer, member);
+                        let next_subst = compose_cap_subst(cap_subst, args);
+                        go(
+                            program,
+                            d,
+                            origin,
+                            visiting,
+                            path,
+                            next_subst.as_deref(),
+                            layer_members,
+                            layer_cap_args,
+                            out,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            path.pop();
+        }
+        visiting.pop();
     }
     let Some(Item::Layer(item)) = program.item(layer) else {
         return Vec::new();
     };
     let mut out = Vec::new();
+    let mut visiting = vec![layer];
     for (i, m) in item.members.iter().enumerate() {
+        if let Some(opened) = layer_members(layer, i) {
+            out.push(Flat {
+                kind: FlatKind::Member(opened.clone()),
+                origin: i,
+                args: ArgsSource::Layer { layer, member: i },
+                path: vec![(layer, i)],
+                cap_subst: initial_caps.map(|s| s.to_vec()),
+            });
+            continue;
+        }
         let Res::Def(d) = m.res else {
             continue;
         };
         match program.item(d) {
             Some(Item::Handler(_)) => out.push(Flat {
-                handler: d,
+                kind: FlatKind::Handler(d),
                 origin: i,
                 args: ArgsSource::Layer { layer, member: i },
+                path: vec![(layer, i)],
+                cap_subst: initial_caps.map(|s| s.to_vec()),
             }),
             Some(Item::Layer(_)) => {
-                let mut inner = Vec::new();
-                go(program, d, &mut vec![layer], &mut inner);
-                out.extend(inner.into_iter().map(|(handler, args)| Flat {
-                    handler,
-                    origin: i,
-                    args,
-                }));
+                let args = layer_cap_args(layer, i);
+                let next_subst = compose_cap_subst(initial_caps, args);
+                let mut path = vec![(layer, i)];
+                go(
+                    program,
+                    d,
+                    i,
+                    &mut visiting,
+                    &mut path,
+                    next_subst.as_deref(),
+                    layer_members,
+                    layer_cap_args,
+                    &mut out,
+                );
             }
             _ => {}
         }
@@ -319,6 +545,47 @@ pub(crate) fn with_entries(
 ) -> Vec<Entry> {
     let mut all = Vec::new();
     for (origin, item) in items.iter().enumerate() {
+        // An item that opens a handler member provides each effect of effects(M) as a handler of
+        // several effects does; `L by F.M(a)` provides L alone, through the effect of effects(M)
+        // that is the base of L (`[effect.with]`, `[effect.label]`).
+        if let Some(opened) = insts.member(origin) {
+            let supplier = Supplier::Member {
+                member: opened.member,
+                provider: opened.provider.clone(),
+                item: origin,
+            };
+            let own = match item.by {
+                Some(_) => match item.res {
+                    Res::Def(label)
+                        if sigs
+                            .label_base(label)
+                            .is_some_and(|base| opened.effects.contains(base)) =>
+                    {
+                        vec![Tag::new(label)]
+                    }
+                    // Not a label, or one that effects(M) does not serve (E4202, E4203).
+                    _ => continue,
+                },
+                None => opened.effects.clone(),
+            };
+            for effect in &own {
+                all.push(Entry {
+                    supplier: supplier.clone(),
+                    args: ArgsSource::Item(origin),
+                    effect: effect.clone(),
+                    span: item.span,
+                    origin,
+                    from_layer: false,
+                    named: true,
+                    own: own.clone(),
+                    ty_args: Vec::new(),
+                    layer_path: Vec::new(),
+                    member_uses: None,
+                    member_fails: None,
+                });
+            }
+            continue;
+        }
         let Res::Def(def) = item.res else {
             continue;
         };
@@ -357,18 +624,108 @@ pub(crate) fn with_entries(
                 named: true,
                 own: vec![Tag::new(def)],
                 ty_args,
+                layer_path: Vec::new(),
+                member_uses: None,
+                member_fails: None,
             });
             continue;
         }
-        let (members, from_layer) = match program.item(def) {
-            Some(Item::Handler(_)) => (vec![(def, ArgsSource::Item(origin))], false),
-            Some(Item::Layer(_)) => (
-                flatten(program, def)
-                    .into_iter()
-                    .map(|f| (f.handler, f.args))
-                    .collect(),
-                true,
-            ),
+        match program.item(def) {
+            Some(Item::Handler(_)) => {
+                let args = ArgsSource::Item(origin);
+                let ty_args = insts.of(args);
+                let own = handler_tags(sigs, ty_table, def, ty_args);
+                for effect in &own {
+                    all.push(Entry {
+                        supplier: Supplier::Handler(def),
+                        args,
+                        effect: effect.clone(),
+                        span,
+                        origin,
+                        from_layer: false,
+                        named: true,
+                        own: own.clone(),
+                        ty_args: ty_args.to_vec(),
+                        layer_path: Vec::new(),
+                        member_uses: None,
+                        member_fails: None,
+                    });
+                }
+            }
+            Some(Item::Layer(_)) => {
+                let initial_caps = insts
+                    .with_layer_caps
+                    .get(origin)
+                    .map_or(&[][..], Vec::as_slice);
+                let flat = flatten_items(
+                    program,
+                    def,
+                    Some(initial_caps),
+                    &|l, m| {
+                        insts
+                            .layer_members
+                            .get(&l)
+                            .and_then(|v| v.get(m))
+                            .and_then(Option::as_ref)
+                    },
+                    &|l, m| {
+                        insts
+                            .layer_cap_args
+                            .get(&l)
+                            .and_then(|v| v.get(m))
+                            .map_or(&[], Vec::as_slice)
+                    },
+                );
+                for f in flat {
+                    match f.kind {
+                        FlatKind::Handler(handler) => {
+                            let ty_args = insts.of(f.args);
+                            let own = handler_tags(sigs, ty_table, handler, ty_args);
+                            for effect in &own {
+                                all.push(Entry {
+                                    supplier: Supplier::Handler(handler),
+                                    args: f.args,
+                                    effect: effect.clone(),
+                                    span,
+                                    origin,
+                                    from_layer: true,
+                                    named: true,
+                                    own: own.clone(),
+                                    ty_args: ty_args.to_vec(),
+                                    layer_path: f.path.clone(),
+                                    member_uses: None,
+                                    member_fails: None,
+                                });
+                            }
+                        }
+                        FlatKind::Member(opened) => {
+                            let supplier = Supplier::Member {
+                                member: opened.member,
+                                provider: opened.provider,
+                                item: origin,
+                            };
+                            let uses = apply_cap_subst(&opened.uses, f.cap_subst.as_deref());
+                            let own = opened.effects;
+                            for effect in &own {
+                                all.push(Entry {
+                                    supplier: supplier.clone(),
+                                    args: f.args,
+                                    effect: effect.clone(),
+                                    span,
+                                    origin,
+                                    from_layer: true,
+                                    named: true,
+                                    own: own.clone(),
+                                    ty_args: Vec::new(),
+                                    layer_path: f.path.clone(),
+                                    member_uses: Some(uses.clone()),
+                                    member_fails: Some(opened.fails.clone()),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             Some(Item::Effect(_)) => {
                 if let Some(base) = sigs.label_base(def) {
                     all.push(Entry {
@@ -381,29 +738,13 @@ pub(crate) fn with_entries(
                         named: true,
                         own: vec![base.clone()],
                         ty_args: Vec::new(),
+                        layer_path: Vec::new(),
+                        member_uses: None,
+                        member_fails: None,
                     });
                 }
-                continue;
             }
-            _ => continue,
-        };
-        // A handler of several effects provides each of them (`[effect.with]`).
-        for (handler, args) in members {
-            let ty_args = insts.of(args);
-            let own = handler_tags(sigs, ty_table, handler, ty_args);
-            for effect in &own {
-                all.push(Entry {
-                    supplier: Supplier::Handler(handler),
-                    args,
-                    effect: effect.clone(),
-                    span,
-                    origin,
-                    from_layer,
-                    named: true,
-                    own: own.clone(),
-                    ty_args: ty_args.to_vec(),
-                });
-            }
+            _ => {}
         }
     }
     keep_last(all, |origin| items[origin].bind.is_some())
@@ -510,6 +851,27 @@ pub(crate) fn check_with_items(
         let Some(base) = sigs.label_base(def) else {
             continue;
         };
+        // The right of `by` that opens a handler member serves the label through effects(M)
+        // (`[effect.label]`).
+        if let Some(opened) = insts.member(origin) {
+            if !opened.effects.contains(base) {
+                let provided: Vec<SmolStr> = opened
+                    .effects
+                    .iter()
+                    .map(|t| effect_name(&ty_table.cons, t))
+                    .collect();
+                diags.push(Diagnostic {
+                    span: Some(by_span),
+                    kind: DiagnosticKind::LabelMismatch {
+                        label: name(def),
+                        base: effect_name(&ty_table.cons, base),
+                        provider: member_as_written(program, item),
+                        provided: SmolStr::new(provided.join(" + ")),
+                    },
+                });
+            }
+            continue;
+        }
         let mut arg_diags = Vec::new();
         let by_res = by;
         let Some((_, provided)) = by_tag(
@@ -580,31 +942,62 @@ fn unmade_label_item(
     matches!(supplier, Supplier::Effect(_)).then(|| Tag::new(def))
 }
 
-/// Whether the `origin`-th item of a `with` initializes a handler: it names one, and no later
-/// item overrides it. The arguments of other items are not evaluated, and their E and R are not
-/// those of the `with` (`[effect.with]`).
+/// Whether the `origin`-th item of a `with` initializes a handler or opens a handler member
+/// (directly or through a layer), and is not completely overridden by later items. The arguments
+/// of other items are not evaluated, and their E and R are not those of the `with`
+/// (`[effect.with]`, `[effect.layer]`).
 pub(crate) fn item_initialized(entries: &[Entry], origin: usize) -> bool {
-    entries
-        .iter()
-        .any(|e| e.origin == origin && !e.from_layer && e.handler().is_some())
+    entries.iter().any(|e| {
+        e.origin == origin && matches!(e.supplier, Supplier::Handler(_) | Supplier::Member { .. })
+    })
 }
 
-/// Whether an item of `with` opens a handler member (`x = Files.Open(p)`, `x = fs.Open(p)`,
-/// `[effect.with]`). It is not overridden by other items, and always evaluates its arguments.
+/// Whether an item of `with` opens a handler member (`Files.Open(p)`, `x = fs.Open(p)`,
+/// `[effect.with]`), also on the right of `by` (`Source by Files.Open(p)`, `[effect.label]`).
 pub(crate) fn is_member_item(program: &Program, item: &WithItem) -> bool {
-    item.cap.is_some()
-        || matches!(item.res, Res::Def(def) if program.defs[def].kind == DefKind::Member)
+    item.supplier_cap().is_some()
+        || matches!(item.supplier().0, Res::Def(def) if program.defs[def].kind == DefKind::Member)
+}
+
+/// The handler member that an item of `with` opens, as written without its arguments, for
+/// diagnostics and the hover (`[lsp.hover]`): `Files.Open`, `Audit.Open` through a label, and
+/// `fs.Open` through a capability.
+pub fn member_as_written(program: &Program, item: &WithItem) -> SmolStr {
+    if let Some((cap, member)) = item.supplier_cap() {
+        let cap = match program.exprs[*cap].kind {
+            emela_resolve::hir::ExprKind::Path(Res::Local(local)) => {
+                program.locals[local].name.clone()
+            }
+            _ => SmolStr::default(),
+        };
+        return SmolStr::new(format!("{cap}.{}", member.name));
+    }
+    let Res::Def(member) = item.supplier().0 else {
+        return SmolStr::default();
+    };
+    let owner = item.supplier_label().or(program.defs[member].parent);
+    match owner {
+        Some(owner) => SmolStr::new(format!(
+            "{}.{}",
+            program.defs[owner].name, program.defs[member].name
+        )),
+        None => program.defs[member].name.clone(),
+    }
 }
 
 /// Whether the arguments of the `origin`-th item of a `with` are evaluated: it initializes a
-/// handler ([`item_initialized`]) or opens a handler member.
+/// handler or opens a handler member ([`item_initialized`]). An item that opens a handler member
+/// that type inference has not found (an error elsewhere) counts as evaluated, so that its
+/// arguments are still checked.
 pub(crate) fn item_evaluated(
     program: &Program,
     entries: &[Entry],
     items: &[WithItem],
+    insts: &Insts,
     origin: usize,
 ) -> bool {
-    item_initialized(entries, origin) || is_member_item(program, &items[origin])
+    item_initialized(entries, origin)
+        || (is_member_item(program, &items[origin]) && insts.member(origin).is_none())
 }
 
 /// The arguments written on an item of a `with`, after the item and after the right of `by`.
@@ -628,7 +1021,7 @@ pub(crate) fn evaluated_args(
     items
         .iter()
         .enumerate()
-        .filter(|&(i, _)| item_evaluated(program, &entries, items, i))
+        .filter(|&(i, _)| item_evaluated(program, &entries, items, insts, i))
         .flat_map(|(_, item)| item_args(item))
         .collect()
 }
@@ -706,24 +1099,41 @@ pub(crate) fn cycle_diagnostic(
     }
 }
 
+/// One item in a layer's initialization order, for hover (`[lsp.hover]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayerHoverItem {
+    Handler(DefId),
+    /// A handler member as written without its arguments (`Files.Open`, `fs.Scratch`).
+    Member(SmolStr),
+}
+
 /// An expanded layer.
 #[derive(Clone, Debug, Default)]
 pub struct LayerInfo {
-    /// Handlers in initialization order. Release runs in reverse.
+    /// Items (handlers and handler members) in initialization order. Release runs in reverse.
+    pub items: Vec<LayerHoverItem>,
+    /// Handlers in initialization order.
     pub handlers: Vec<DefId>,
+    /// Union of the Es of the inits of the layer's items (`[lsp.hover]`).
+    pub fails: Row,
     /// Dependencies the layer leaves unmet. They remain in the R of `with` (spec 8.5).
     pub uses: Row,
 }
 
-/// Checks layer declarations and returns their expansions. `handler_uses` holds the dependencies
-/// of handlers already inferred, and `layer_ty_args` the type arguments of the members of each
-/// layer (`[effect.layer]`).
+/// Checks layer declarations and returns their expansions. `handler_uses` and `handler_fails`
+/// hold the dependencies and init errors of handlers already inferred, `layer_ty_args` the type
+/// arguments of the members of each layer (`[effect.layer]`), `layer_members` the opened handler
+/// member items, and `layer_cap_args` the capability-set arguments passed to nested layers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_layers(
     program: &Program,
     sigs: &Signatures,
     ty_table: &TyTable,
     handler_uses: &ArenaMap<DefId, Row>,
+    handler_fails: &ArenaMap<DefId, Row>,
     layer_ty_args: &ArenaMap<DefId, Vec<Vec<Ty>>>,
+    layer_members: &ArenaMap<DefId, Vec<Option<LayerMemberOpened>>>,
+    layer_cap_args: &ArenaMap<DefId, Vec<Vec<Row>>>,
     diags: &mut Vec<Diagnostic>,
 ) -> ArenaMap<DefId, LayerInfo> {
     let cons = &ty_table.cons;
@@ -750,79 +1160,131 @@ pub(crate) fn check_layers(
             }
         }
 
-        // A layer has no names to bind, so it cannot open a handler member (`[effect.with]`).
-        for m in &item.members {
-            if let Res::Def(def) = m.res
-                && program.defs[def].kind == DefKind::Member
-            {
-                diags.push(Diagnostic {
-                    span: Some(m.span),
-                    kind: DiagnosticKind::MemberInLayer {
-                        member: program.defs[def].name.clone(),
-                        layer: data.name.clone(),
-                    },
-                });
-            }
-        }
-        let flat = flatten(program, layer);
+        let flat = flatten_items(
+            program,
+            layer,
+            None,
+            &|l, m| {
+                layer_members
+                    .get(l)
+                    .and_then(|v| v.get(m))
+                    .and_then(Option::as_ref)
+            },
+            &|l, m| {
+                layer_cap_args
+                    .get(l)
+                    .and_then(|v| v.get(m))
+                    .map_or(&[], Vec::as_slice)
+            },
+        );
         let mut entries: Vec<Entry> = Vec::new();
-        for Flat {
-            handler,
-            origin,
-            args,
-        } in flat
-        {
-            let ty_args = match args {
-                ArgsSource::Layer { layer, member } => layer_ty_args
-                    .get(layer)
-                    .and_then(|m| m.get(member))
-                    .map_or(&[][..], Vec::as_slice),
-                ArgsSource::Item(_) => &[],
-            };
-            let own = handler_tags(sigs, ty_table, handler, ty_args);
-            // A handler of several effects counts as providing each of them (E4102,
-            // `[effect.layer]`).
-            for effect in own.iter().cloned() {
-                let member = item.members[origin].res;
-                let span = item.members[origin].span;
-                let from_layer = matches!(member, Res::Def(m) if matches!(program.item(m), Some(Item::Layer(_))));
-                // Two handlers for the same effect (E4102). A duplicate only inside a nested layer is
-                // reported at that layer.
-                if let Some(first) = entries.iter().find(|e| e.effect == effect) {
-                    if !(from_layer && first.from_layer && first.origin == origin) {
-                        diags.push(Diagnostic {
-                            span: Some(span),
-                            kind: DiagnosticKind::DuplicateLayerEffect {
-                                layer: data.name.clone(),
-                                effect: effect_name(cons, &effect),
-                                first: first.name(program),
-                                second: program.defs[handler].name.clone(),
-                            },
+        for f in flat {
+            let member = item.members[f.origin].res;
+            let span = item.members[f.origin].span;
+            let from_layer =
+                matches!(member, Res::Def(m) if matches!(program.item(m), Some(Item::Layer(_))));
+            match f.kind {
+                FlatKind::Handler(handler) => {
+                    let ty_args = match f.args {
+                        ArgsSource::Layer { layer, member } => layer_ty_args
+                            .get(layer)
+                            .and_then(|m| m.get(member))
+                            .map_or(&[][..], Vec::as_slice),
+                        ArgsSource::Item(_) => &[],
+                    };
+                    let own = handler_tags(sigs, ty_table, handler, ty_args);
+                    // A handler of several effects counts as providing each of them (E4102,
+                    // `[effect.layer]`).
+                    for effect in own.iter().cloned() {
+                        if let Some(first) = entries.iter().find(|e| e.effect == effect) {
+                            if !(from_layer && first.from_layer && first.origin == f.origin) {
+                                diags.push(Diagnostic {
+                                    span: Some(span),
+                                    kind: DiagnosticKind::DuplicateLayerEffect {
+                                        layer: data.name.clone(),
+                                        effect: effect_name(cons, &effect),
+                                        first: first.name(program),
+                                        second: program.defs[handler].name.clone(),
+                                        is_member: false,
+                                    },
+                                });
+                            }
+                            continue;
+                        }
+                        entries.push(Entry {
+                            supplier: Supplier::Handler(handler),
+                            args: f.args,
+                            effect,
+                            span,
+                            origin: f.origin,
+                            from_layer,
+                            named: true,
+                            own: own.clone(),
+                            ty_args: ty_args.to_vec(),
+                            layer_path: f.path.clone(),
+                            member_uses: None,
+                            member_fails: None,
                         });
                     }
-                    continue;
                 }
-                entries.push(Entry {
-                    supplier: Supplier::Handler(handler),
-                    args,
-                    effect,
-                    span,
-                    origin,
-                    from_layer,
-                    named: true,
-                    own: own.clone(),
-                    ty_args: ty_args.to_vec(),
-                });
+                FlatKind::Member(opened) => {
+                    let second_name = match f.args {
+                        ArgsSource::Layer { layer, member } => {
+                            layer_member_as_written(program, layer, member)
+                        }
+                        ArgsSource::Item(_) => program.defs[opened.member].name.clone(),
+                    };
+                    let supplier = Supplier::Member {
+                        member: opened.member,
+                        provider: opened.provider,
+                        item: f.origin,
+                    };
+                    let uses = apply_cap_subst(&opened.uses, f.cap_subst.as_deref());
+                    let own = opened.effects;
+                    for effect in own.iter().cloned() {
+                        if let Some(first) = entries.iter().find(|e| e.effect == effect) {
+                            if !(from_layer && first.from_layer && first.origin == f.origin) {
+                                diags.push(Diagnostic {
+                                    span: Some(span),
+                                    kind: DiagnosticKind::DuplicateLayerEffect {
+                                        layer: data.name.clone(),
+                                        effect: effect_name(cons, &effect),
+                                        first: first.name(program),
+                                        second: second_name.clone(),
+                                        is_member: true,
+                                    },
+                                });
+                            }
+                            continue;
+                        }
+                        entries.push(Entry {
+                            supplier: supplier.clone(),
+                            args: f.args,
+                            effect,
+                            span,
+                            origin: f.origin,
+                            from_layer,
+                            named: true,
+                            own: own.clone(),
+                            ty_args: Vec::new(),
+                            layer_path: f.path.clone(),
+                            member_uses: Some(uses.clone()),
+                            member_fails: Some(opened.fails.clone()),
+                        });
+                    }
+                }
             }
         }
 
         let deps: Vec<Row> = entries
             .iter()
-            .map(|e| {
-                e.handler()
-                    .and_then(|h| handler_uses.get(h))
+            .map(|e| match &e.supplier {
+                Supplier::Handler(h) => handler_uses
+                    .get(*h)
                     .map(|r| instantiate_row(r, &e.ty_args))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                Supplier::Member { .. } => e.member_uses.clone().unwrap_or_default(),
+                Supplier::Effect(t) => Row::of_tag(t.clone()),
             })
             .collect();
         let order = match init_order(&entries, &deps) {
@@ -837,29 +1299,56 @@ pub(crate) fn check_layers(
         };
         let provided: Vec<Tag> = entries.iter().map(|e| e.effect.clone()).collect();
         let mut uses = Row::empty();
+        let mut fails = Row::empty();
         for (e, d) in entries.iter().zip(&deps) {
-            // Dependencies on the handler's own effect are met from outside (spec 8.3).
+            // Dependencies on the item's own effect are met from outside (spec 8.3).
             for elem in d.elems() {
                 match elem {
                     RowElem::Tag(t) if !e.own.contains(t) && provided.contains(t) => {}
                     elem => uses.insert(elem.clone()),
                 }
             }
+            match &e.supplier {
+                Supplier::Handler(h) => {
+                    if let Some(f) = handler_fails.get(*h) {
+                        let f = instantiate_row(f, &e.ty_args);
+                        fails.extend(&f);
+                    }
+                }
+                Supplier::Member { .. } => {
+                    if let Some(f) = &e.member_fails {
+                        fails.extend(f);
+                    }
+                }
+                Supplier::Effect(_) => {}
+            }
+        }
+        let mut hover_items: Vec<LayerHoverItem> = Vec::new();
+        let mut handlers: Vec<DefId> = Vec::new();
+        let mut seen_args: Vec<ArgsSource> = Vec::new();
+        for &i in &order {
+            let e = &entries[i];
+            if seen_args.contains(&e.args) {
+                continue;
+            }
+            seen_args.push(e.args);
+            match &e.supplier {
+                Supplier::Handler(h) => {
+                    hover_items.push(LayerHoverItem::Handler(*h));
+                    handlers.push(*h);
+                }
+                Supplier::Member { .. } => {
+                    hover_items.push(LayerHoverItem::Member(e.name(program)));
+                }
+                Supplier::Effect(_) => {}
+            }
         }
         out.insert(
             layer,
             LayerInfo {
-                // A handler of several effects has an entry for each; it is initialized once,
-                // where its first entry is placed.
-                handlers: {
-                    let mut hs: Vec<DefId> = Vec::new();
-                    for h in order.iter().filter_map(|&i| entries[i].handler()) {
-                        if !hs.contains(&h) {
-                            hs.push(h);
-                        }
-                    }
-                    hs
-                },
+                items: hover_items,
+                handlers,
+                fails,
                 uses,
             },
         );
