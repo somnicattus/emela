@@ -88,18 +88,27 @@ error[E4301]: effect `Console` is not provided in `main`
 1 error
 ```
 
-The only effects that `main` may leave to the host are the ones the host itself provides, such as being able to wait (`[effect.with]`, chapter 12).
+The only requirements that `main` may leave to the host are the host effect `Async` (being able to wait, chapter 12) and the host kind `ProcessHost` (running in an OS process) (`[effect.with]`, `[effect.host]`, `[effect.host-kind]`).
 
 ## Providing effects
 
-`with` lists one or more items, separated by commas, and provides their effects to its block. The value of the `with` is the value of its block.
+`with` lists one or more items, separated by commas, and provides their effects to its block. The value of the `with` is the value of its block. When a `with` has several items, the item list can be enclosed in parentheses and split across lines, with an optional trailing comma (`[effect.with]`, `[fmt.wrap]`):
+
+```emel
+with (
+  Platform,
+  TestConsole,
+) {
+  countdown(3)
+}
+```
 
 The standard library has a handler for each effect of the platform, named after the effect with `System` in front: `SystemConsole`, `SystemClock`, `SystemRandom`, and so on (`[lib.layers]`). Two *layers* bundle them:
 
 - `Platform` (in `Std.Platform`) has the handlers that every host has: Console, Clock, Random and Http.
 - `Process` (in `Std.Process`) has `Platform` and the handlers that need a process: its arguments, standard input and output, environment variables, files and TCP.
 
-So `main` is usually `with Platform { ... }`, or `with Process { ... }` when it reads files or arguments. A layer is used in a `with` like a handler.
+So `main` is usually `with Platform { ... }`, or `with Process { ... }` when it reads files or arguments. A layer is used in a `with` like a handler (and layers you define yourself in chapter 10 can also take arguments, as `with AppLive(url:) { ... }`).
 
 Operations of the effects of the platform can fail. Reading a line of standard input, for example, can fail with `InvalidInput` when the input is not valid text. An operation that can fail says so with `fails` in the declaration of its effect, and a call of it fails like a call of a function that can fail (chapter 5).
 

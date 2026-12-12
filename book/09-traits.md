@@ -57,7 +57,7 @@ $ emela run
 "-> member of core"
 ```
 
-- `self` is the first parameter, and its type is `Self`, the type being implemented for. Only trait and `impl` functions take `self` as a parameter (handlers also use `self` and `Self` inside their bodies, chapter 10).
+- `self` is the first parameter, and its type is `Self`, the type being implemented for. Only trait and `impl` functions take `self` as a parameter. Inside a `trait` or `impl`, `Self` is a type (`[trait.decl]`); in a `handler` (chapter 10), `self` is available in operations and `release` (not `init`), and `Self` is a value constructor used only in `init`.
 - A trait function whose return type is omitted returns `()`.
 - A function can omit `self` and use `Self` only in its return type (below).
 
@@ -156,7 +156,7 @@ An implementation may raise errors and use effects only within the range the tra
 
 An implementation is written `impl Type: Trait` (`[trait.impl]`). The colon has the same meaning as in `[A: Ord]` and `trait Ord: Eq`: the left side satisfies the right side.
 
-- Parameter and return types are fixed by the trait declaration, so an `impl` leaves them out. Every function without a default implementation must be written.
+- Parameter and return types are fixed by the trait declaration. The return type is omitted in an `impl`. Every parameter other than `self` is a pattern (just like a parameter of an anonymous function, chapter 3), and may carry an optional type annotation that matches the declaration — for instance, `fn insert((key, value), m)` or `fn eq(self, other: Self)`. Named-argument labels at call sites still come from the trait declaration, not the `impl`. Every function without a default implementation must be written.
 - An `impl` for a parameterized type puts the bounds on its type parameters in the head:
 
 ```emel
@@ -211,8 +211,16 @@ Three rules guarantee that there is never any doubt about which implementation a
   ```emel
   type MyDate(inner: ThirdParty.Date)
 
-  impl MyDate: Encode { ... }
+  impl MyDate: Encode {
+    fn encode by self.inner.encode
+  }
   ```
+
+- When an `impl` function simply forwards all its arguments to another function, method, or capability operation, it can be written `fn name by e` without a parameter list or body (`[trait.impl]`):
+  - Method reference (`fn encode by self.inner.encode`): forwards every parameter other than `self` to `recv.f(...)`. `self` may appear inside `by e` only in the receiver of a method reference when the trait function takes `self`.
+  - Capability operation (`fn log by cap.log`): forwards all parameters to the capability operation.
+  - Function value (`fn compare by compare_my_float`): calls `(e)(...)` with all parameters (including `self` if the trait function takes `self`).
+  `e` is evaluated on each call, and its errors and effects must stay within what the trait declared.
 
 - When an `impl` implements a trait with supertraits, the bounds required by the supertrait's `impl` must follow from the bounds written on the head. `impl Pair[A: Ord, B: Ord]: Ord` is accepted because `A: Eq` and `B: Eq` follow from `A: Ord` and `B: Ord`.
 
@@ -265,7 +273,7 @@ Five traits are built into the compiler (`[trait.builtin]`):
 | `Immediate` | Effect sets that do not suspend (chapter 12) | Determined by the compiler |
 | `Capability` | Capability types `use E` (chapter 10) | Determined by the compiler |
 
-Writing an `impl` for `Immediate` or `Capability` does not compile.
+Writing an `impl` for `Immediate` or `Capability` does not compile. Among built-in types, `Int`, `Int64`, `UInt8`, `UInt`, `UInt64`, `String`, and `Bool` implement `Eq`, `Ord`, and `Show`; `Float` implements `Eq` and `Show` only; tuples, `List`, and `Option` implement each of the three when their elements do (as does `Result[A, E]` when experimental `option-error-operators` is enabled).
 
 ### `Ord` and `Float`
 

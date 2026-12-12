@@ -52,7 +52,7 @@ $ emela run
 - `step` calls `delay.pause(50)` with ordinary call syntax, and its signature writes only `uses { Delay }`. Whether a function can suspend follows from the effects in its `R`.
 - The implementation of a `suspend fn` receives an extra last parameter `resume: fn(T) -> () fails {} uses {}`, where `T` is the operation's return type, and the implementation body itself must have type `()` (`[effect.handler]`). Calling `resume(v)` continues the suspended caller with `v` as the value of the call. A continuation may be resumed *at most once*; a second call is a defect (`[dyn.suspend]`).
 - The handler decides whether it actually suspends. `InstantDelay` calls `resume(())` directly on the spot, so `InstantDelay` does *not* require `Async` (`[effect.async]`). When `with InstantDelay { step(41) }` provides `Delay`, `Delay` is removed from `R` and nothing non-Immediate is added, so the whole expression has an `Immediate` effect set and passes `run_immediate`. By contrast, `RealDelay` calls `clock.sleep(ms)`, so its requirements include `Clock`, and `with RealDelay { step(41) }` cannot be passed to `run_immediate`.
-- `Async` is a host effect that means "may resume later" (`[effect.async]`, `[effect.host]`). Users cannot write a handler for `Async` or obtain it with `use`; only the host provides it (to `main`, tests, and exports). Whenever a `suspend fn` implementation uses `resume` in any way other than a direct call (storing it in a variable, capturing it in a closure, or passing it to a host callback), or calls an `@external suspend fn`, the compiler adds `Async` to the handler's requirements.
+- `Async` is a host effect that means "may resume later" (`[effect.async]`, `[effect.host]`). Users cannot write a handler for `Async` or obtain it with `<-` or `use`; only the host provides it (to `main`, tests, and exports). Whenever a `suspend fn` implementation uses `resume` in any way other than a direct call (storing it in a variable, capturing it in a closure, or passing it to a host callback), or calls an `@external suspend fn`, the compiler adds `Async` to the handler's requirements. A `suspend fn` delegated with `suspend fn name by e` (`[effect.handler]`, chapter 13) resumes directly and adds `Async` only if `e` itself requires it.
 - In a `suspend fn` implementation, evaluating a call that may suspend after `resume` may already have been called does not compile (`[effect.handler]`). Work that must continue after resuming the caller is started in a `Task.Background` instead.
 - An ordinary `fn` operation cannot suspend (`[effect.decl]`): its body must either have an `Immediate` `R` or contain no call that may suspend.
 
@@ -60,7 +60,7 @@ $ emela run
 
 Some places, notably callbacks passed to host functions (chapter 16), cannot suspend. Instead of marking every function and call in the language, Emela expresses "must not suspend" with the built-in effect-set constraint `R: Immediate` (`[type.effect-bound]`):
 
-- An effect is `Immediate` when it has no `suspend fn`, no `suspend handler` member, and is not `Async`.
+- An effect is `Immediate` when it has no `suspend fn`, no `suspend handler` member, and is not `Async`. Host kinds (`ProcessHost`, `PageHost`, `[effect.host-kind]`) are also `Immediate`.
 - An effect set is `Immediate` when all of its elements are `Immediate` (the empty set is `Immediate`).
 
 Passing a function that uses `Clock` (whose `sleep` is a `suspend fn`) to `run_immediate` does not compile:
@@ -254,7 +254,7 @@ $ emela run
 
 Because `Task.timeout` uses the `Clock` effect, under `TestClock` it runs in virtual time and finishes immediately.
 
-## `Task.Background`, `Exit.attempt` and `Cause`
+## `Task.Background`
 
 When you want to launch work whose results are not awaited, such as audit logging or background cleanup, use `Task.Background` (`[task.background]`):
 
@@ -263,6 +263,8 @@ When you want to launch work whose results are not awaited, such as audit loggin
 - When the body ends (normally or with an error), `Background` does *not* interrupt its tasks: its `release` waits until all of them finish, including new tasks started while it waits.
 - If a background task fails, its siblings and the body keep running; instead, `on_failure: fn(Cause[E]) -> () uses { R }` is called in that task after it unwinds. `on_failure` must have an empty `E`, and a defect in `on_failure` is treated like a defect in a `release`.
 - Only an interruption of the `Task.Background` `with` itself from outside interrupts its tasks (in which case `on_failure` is not called).
+
+## `Exit.attempt` and `Cause`
 
 Failures inside tasks or at boundaries are represented by `Exit[A, E]` (`Success(A)` or `Failure(Cause[E])`) and the opaque type `Cause[E]` (`[task.cause]`):
 

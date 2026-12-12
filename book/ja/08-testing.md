@@ -122,7 +122,7 @@ fn first_of_empty_fails() {
 
 ## エフェクトを使うコードをテストする
 
-`countdown` は出力と待機を行います。テストから直接呼び出すことはできません。`main` と同じく、テストで使うエフェクトはすべてテストの中で提供する必要があるからです。`with` なしで `countdown(1)` を呼び出すテスト `needs_handlers` はコンパイルエラーになります。
+`countdown` は出力と待機を行います。テストから直接呼び出すことはできません。`main` と同じく、テストで使うエフェクトはすべてテストの中で提供する必要があるからです（`main` と同様、テストエントリが提供するのはホストエフェクト `Async` とホスト種別 `ProcessHost` だけです、`[test.constraints]`、`[effect.host]`）。`with` なしで `countdown(1)` を呼び出すテスト `needs_handlers` はコンパイルエラーになります。
 
 ```console
 $ emela test

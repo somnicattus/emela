@@ -12,7 +12,7 @@ T ! E ; R
 
 - `T` is the value type, inferred in the Hindley-Milner style. `Never` joins with any type at branch joins (`if`, `match`, `escape`) and expected-type positions, so `fail` and `panic` fit anywhere; inside type arguments, `List[Never]` and `List[Int]` remain distinct (`[type.rules]`).
 - `E` is the set of error tags the expression may raise with `fail`. Empty means the expression cannot fail with a typed error.
-- `R` is the set of effects, labels, and capabilities the expression needs. Empty means the expression does not depend on the environment.
+- `R` is the set of effects, labels, capabilities, and host kinds (`ProcessHost`, `PageHost`, `[effect.host-kind]`) the expression needs. Empty means the expression does not depend on the environment.
 
 A function whose `E` and `R` are both empty is *pure*.
 
@@ -24,7 +24,7 @@ How much you write in a function's signature determines what is inferred and wha
 | `fails` clause | Empty (no errors) if `-> T` is written | Fixes the function's errors to that set (the body's errors must stay within it) |
 | `uses` clause | `R` is always inferred (even with `-> T`) | Fixes the function's effects to that set (the body's effects must stay within it) |
 
-Even when `fails` or `uses` is written, the hidden error and effect sets of parameter functions and the capability sets of capability parameters are carried alongside the written set automatically. Writing `-> User` without `fails` guarantees that the function handles every error it could raise; writing `uses { Console }` guarantees that it uses no other effect. At `main`, tests, and `@export` functions, `R` must be empty except for the host effects the entry provides (`[effect.with]`, `[effect.host]`), so no required handler can ever be missing at run time.
+Even when `fails` or `uses` is written, the hidden error and effect sets of parameter functions and the capability sets of capability parameters are carried alongside the written set automatically. Writing `-> User` without `fails` guarantees that the function handles every error it could raise; writing `uses { Console }` guarantees that it uses no other effect. At `main`, tests, and `@export` functions, `R` must be empty except for the host effect (`Async`) and host kind (if any: `ProcessHost` for `main` and tests, the declared host kind for an entry adapter, and none for a plain `@export`) that the entry provides (`[effect.with]`, `[effect.host]`, `[effect.host-kind]`), so no required handler can ever be missing at run time.
 
 ## Function types and set type parameters
 
@@ -33,7 +33,7 @@ In a function type `fn(A) -> B fails E uses { R }`, what an omitted `fails` or `
 | Position | Meaning when omitted |
 |---|---|
 | Inside a parameter type (`f: fn(A) -> B`, `fs: List[fn(A) -> B]`) | Any errors or effects (a hidden set variable that propagates to the caller) |
-| Return type, binding annotation, anonymous function parameter | Inferred from the body |
+| Return type, binding annotation, anonymous function parameter, `impl` or `handler` parameter | Inferred from the body or the declaration it implements |
 | Inside a declaration (`type`, `enum`, `error`, `handler`, `effect`, `trait`, `const`) | Empty (pure) |
 
 This split lets higher-order functions like `List.map` accept both pure and effectful callbacks without extra syntax, while preventing data structures and effect operations from hiding effects. To store an effectful function in a `type`, expose its error and effect sets as type parameters:
@@ -111,7 +111,7 @@ As chapter 12 showed, `R: Immediate` guarantees that an expression completes on 
 
 - Every `fn` operation of an `effect` (and every non-`suspend` handler member) is checked so callers can trust that calling it will never suspend, regardless of which handler is installed.
 - Callbacks passed to `@external` functions default to `Immediate` (and any written `uses` clause on them must also be `Immediate`), so host code that expects synchronous return can never receive a suspending callback.
-- Because `Immediate` is computed from the effects in `R`, and a handler that resumes on the spot removes its effect without adding `Async`, the same generic code works in both suspending and non-suspending contexts without duplicating functions.
+- Because `Immediate` is computed from the elements of `R` (with host kinds `ProcessHost` and `PageHost` also `Immediate`), and a handler that resumes on the spot removes its effect without adding `Async`, the same generic code works in both suspending and non-suspending contexts without duplicating functions.
 
 ## Capabilities that cannot leak
 
@@ -213,4 +213,4 @@ The guarantees above stay predictable because of what Emela chooses *not* to inc
 
 Part II covered the foundation of the language: traits and `derive`, defining your own effects, handlers, layers, and labels, deterministic resource cleanup with `init` and `release`, suspension and structured concurrency, designing programs by composition, and the guarantees of the type and effect system.
 
-Part III crosses the boundary to the host and targets: how the same program runs on JavaScript, WebAssembly, and C, how `@external` and `@export` bridge Emela to host code, and how the current compiler implements these features. Chapter 15 begins with the three targets.
+Part III crosses the boundary to the host and targets: how the same program runs on JavaScript, WebAssembly, and native, how `@external` and `@export` bridge Emela to host code, and how the current compiler implements these features. Chapter 15 begins with the three targets.

@@ -157,7 +157,7 @@ $ emela run
 
 ### リストを組み立てる
 
-リストは先頭から読み取り、少しずつ組み立てていきます（`[lib.layers]`）。リストを組み立てる関数は `[n, ..steps]` のように新しい要素を先頭に追加していき、順序が重要な場合は最後に一度だけリストを反転します。
+リストは先頭から読み取り、少しずつ組み立てていきます（`[api.list]`）。すべてのターゲットで、`[n, ..steps]` の構築と `[x, ..rest]` のマッチは O(1) 時間で `steps` や `rest` をコピーせずに共有し、`List.head`・`List.tail`・`List.is_empty` は O(1)、`List.append(xs, ys)` は `xs` の長さに対して O(|xs|) で `ys` を共有し、`List.reverse`・`List.map`・`List.filter`・`List.fold`・`List.length` は O(n) で、いずれもリストの長さに応じてスタックを深くしません。先頭への追加が O(1) で最後の反転が O(n) であるため、リストを組み立てる関数は `[n, ..steps]` のように新しい要素を先頭に追加していき、順序が重要な場合は最後に一度だけリストを反転します。
 
 ```emel
 fn collatz(start: Int) -> List[Int] {

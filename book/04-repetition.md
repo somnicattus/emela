@@ -157,7 +157,7 @@ $ emela run
 
 ### Building a list
 
-A list is read from the front and built a little at a time (`[lib.layers]`). A function that builds one puts each new element in front, `[n, ..steps]`, and when the order matters, it reverses the list once at the end:
+A list is read from the front and built a little at a time (`[api.list]`). On every target, building `[n, ..steps]` and matching `[x, ..rest]` take O(1) time and share `steps` or `rest` without copying it; `List.head`, `List.tail`, and `List.is_empty` are O(1); `List.append(xs, ys)` takes O(length of `xs`) and shares `ys`; `List.reverse`, `List.map`, `List.filter`, `List.fold`, and `List.length` take O(n); and none of them uses deeper stack as the list grows. Because prepending is O(1) and reversing once is O(n), a function that builds a list puts each new element in front, `[n, ..steps]`, and when the order matters, it reverses the list once at the end:
 
 ```emel
 fn collatz(start: Int) -> List[Int] {

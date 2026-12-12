@@ -88,18 +88,27 @@ error[E4301]: effect `Console` is not provided in `main`
 1 error
 ```
 
-`main` がホストに委ねたままにできるエフェクトは、待機できることなどホスト自身が提供するものだけです（`[effect.with]`、第 12 章）。
+`main` がホストに委ねたままにできる要件は、ホストエフェクト `Async`（待機できること、第 12 章）とホスト種別 `ProcessHost`（OS のプロセス上で動くこと）だけです（`[effect.with]`、`[effect.host]`、`[effect.host-kind]`）。
 
 ## エフェクトを提供する
 
-`with` は 1 つ以上の項目をカンマ区切りで並べ、それらのエフェクトをブロックに提供します。`with` の値はブロックの値になります。
+`with` は 1 つ以上の項目をカンマ区切りで並べ、それらのエフェクトをブロックに提供します。`with` の値はブロックの値になります。`with` に項目が複数あるときは、項目リストを括弧で囲んで複数行に分けて書くこともでき、末尾のカンマも許されます（`[effect.with]`、`[fmt.wrap]`）。
+
+```emel
+with (
+  Platform,
+  TestConsole,
+) {
+  countdown(3)
+}
+```
 
 標準ライブラリには、プラットフォームの各エフェクトに対して、エフェクト名の前に `System` を付けたハンドラ（`SystemConsole`、`SystemClock`、`SystemRandom` など）が用意されています（`[lib.layers]`）。これらを束ねた 2 つの*レイヤ*があります。
 
 - `Platform`（`Std.Platform` 内）：どのホストにも存在するハンドラ（Console、Clock、Random、Http）をまとめたもの。
 - `Process`（`Std.Process` 内）：`Platform` に加え、プロセスを必要とするハンドラ（引数、標準入出力、環境変数、ファイル、TCP）をまとめたもの。
 
-そのため `main` は通常 `with Platform { ... }` と書き、ファイルや引数を扱うときは `with Process { ... }` と書きます。レイヤはハンドラと同じように `with` の中で使えます。
+そのため `main` は通常 `with Platform { ... }` と書き、ファイルや引数を扱うときは `with Process { ... }` と書きます。レイヤはハンドラと同じように `with` の中で使えます（第 10 章で自分で定義するレイヤは `with AppLive(url:) { ... }` のように引数を取ることもできます）。
 
 プラットフォームのエフェクトの操作は失敗することがあります。たとえば標準入力から 1 行読む操作は、入力が有効なテキストでないときに `InvalidInput` で失敗します。失敗し得る操作はエフェクト宣言の中で `fails` を持ち、その呼び出しは失敗し得る関数の呼び出しと同じように失敗します（第 5 章）。
 

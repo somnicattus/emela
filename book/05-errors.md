@@ -186,6 +186,8 @@ Both an `Option` and an error say that there may be no result. The standard libr
 
 Converting is short in both directions: `Option.or_fail(opt, err)` from an `Option` to an error, and `Some(f(x)) escape { _ -> None }` from an error to an `Option`.
 
+> **Experimental (`option-error-operators`).** When `option-error-operators` is enabled (`[intro.experimental]`, `[error.not]`), Emela also provides a minimal `Result[A, E]` type (`[api.result]`), the fieldless errors `Option.Missing` and `Bool.Unmet`, and postfix operators for local conversion (`[error.escape]`): `!` diverts `None`, `False`, or `Err(e)` into `fails`, and `?` / `?T?` rejoin `Option.Missing`, `Bool.Unmet`, or a named error `T` back into `Option`, `Bool`, or `Result`. Standard library APIs still use `fails` rather than returning `Result` (`[lib.api-rules]`).
+
 ## When an error reaches main
 
 An error that no function handles reaches `main`, and the program ends:

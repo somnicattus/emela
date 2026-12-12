@@ -29,12 +29,12 @@ Chapters without a link are not written yet.
 
 ### Part II. The foundation
 
-9. [Traits](09-traits.md): `trait`, `impl`, bounds, and the details of `derive`. (`[trait]`)
-10. [Defining effects and handlers](10-effects-and-handlers.md): `effect`, `handler` with fields and state, `layer`, named `with` items, handler members, labels, State, capability types `use E`, and why capabilities cannot leak. (`[effect]`, `[effect.layer]`)
+9. [Traits](09-traits.md): `trait`, `impl`, parameter patterns and delegation with `by`, bounds, and the details of `derive`. (`[trait]`)
+10. [Defining effects and handlers](10-effects-and-handlers.md): `effect`, `handler` with fields and state, named `with` items and capability types `use E`, handler members, `layer` with parameters and handler members, labels, State, and why capabilities cannot leak. (`[effect]`, `[effect.layer]`)
 11. [The lifetime of resources](11-resources.md): `init` and `release`, the scope of a `with`, release on failure, and the order of release. (`[effect.handler]`, `[dyn.with]`, `[dyn.memory]`)
 12. [Suspension and structured concurrency](12-concurrency.md): `suspend fn` operations and why calls carry no mark, Async and Immediate, a handler that resumes now or later, tasks on fibers that switch only at suspension points, `Task.Group` and `Task.Background`, the combinators, interruption, causes of failure and `Exit.attempt`, Deferred, Semaphore and Queue. (`[effect.decl]`, `[effect.async]`, `[type.effect-bound]`, `[task]`, `[dyn.suspend]`)
-13. [Designing with composition](13-composition.md): hiding representation with `opaque`, traits as interfaces, effects as interfaces with handlers as their implementations, and delegating to a capability held in a field.
-14. [What the types rule out](14-what-types-rule-out.md): what E and R record, the containment of E and R, Immediate, capabilities that cannot leak, and exhaustiveness. (`[type]`)
+13. [Designing with composition](13-composition.md): hiding representation with `opaque`, traits as interfaces, effects as interfaces with handlers as their implementations, wiring with parameterized layers, and delegating with `by` to a capability held in a field.
+14. [What the types rule out](14-what-types-rule-out.md): what E and R (including host kinds) record, the containment of E and R, Immediate, capabilities that cannot leak, and exhaustiveness. (`[type]`, `[effect.host-kind]`)
 
 ### Part III. Hosts and targets
 
@@ -57,8 +57,8 @@ Chapters without a link are not written yet.
 | If you know | Already familiar | New in Emela | Read |
 |---|---|---|---|
 | Java | Interfaces, dependency injection, checked exceptions | Data defined by its cases, no `for` or `while`, no classes or inheritance | Introduction, all of Part I, then 12, 13 |
-| Haskell | Algebraic data types, closures, type classes | Effects in place of monads, no higher-kinded types, no Result type | Introduction, 5, 6, Part II, Appendix B |
-| Rust | Enums with data, `match`, traits and `derive`, Option | No Result type or `?`, no ownership or borrowing, no mutable variables, effects | Introduction, 4 to 6, 9 to 12, 17 |
+| Haskell | Algebraic data types, closures, type classes | Effects in place of monads, no higher-kinded types, errors outside the return type (no `Result` by default; experimental `option-error-operators` adds local conversion) | Introduction, 5, 6, Part II, Appendix B |
+| Rust | Enums with data, `match`, traits and `derive`, Option | Errors outside the return type (no `Result` or `?` by default; experimental `option-error-operators` adds local conversion), no ownership or borrowing, no mutable variables, effects | Introduction, 4 to 6, 9 to 12, 17 |
 | Gleam | Immutable values, no `for` or `while`, the pipe, custom types, a JS target | Errors outside the return type, effects and handlers, traits | Introduction, 5, 6, 9, 10, 12 |
 | JavaScript, TypeScript, Python, C#, Kotlin, Swift | `async` and `await` or `suspend fun`, promises, cancellation | Suspension without marks on functions or calls, typed errors, effects | Introduction, all of Part I, then 10, 12 |
 | ZIO, Effect-TS | Typed error and requirement channels, layers, fibers | Direct style, handlers as part of the language | Introduction, 5, 6, 10 to 12 |

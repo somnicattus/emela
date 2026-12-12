@@ -29,12 +29,12 @@
 
 ### 第 II 部　基盤
 
-9. [トレイト](09-traits.md)：`trait`、`impl`、境界、`derive` の詳細。（`[trait]`）
-10. [エフェクトとハンドラを定義する](10-effects-and-handlers.md)：`effect`、フィールドと状態を持つ `handler`、`layer`、名前付き `with` 項目、ハンドラメンバ、ラベル、`State`、ケイパビリティ型 `use E`、ケイパビリティが漏洩できない理由。（`[effect]`、`[effect.layer]`）
+9. [トレイト](09-traits.md)：`trait`、`impl`、仮引数パターンと `by` による委譲、境界、`derive` の詳細。（`[trait]`）
+10. [エフェクトとハンドラを定義する](10-effects-and-handlers.md)：`effect`、フィールドと状態を持つ `handler`、名前付き `with` 項目とケイパビリティ型 `use E`、ハンドラメンバ、パラメータとハンドラメンバを持つ `layer`、ラベル、`State`、ケイパビリティが漏洩できない理由。（`[effect]`、`[effect.layer]`）
 11. [リソースのライフタイム](11-resources.md)：`init` と `release`、`with` のスコープ、失敗時の解放、解放の順序。（`[effect.handler]`、`[dyn.with]`、`[dyn.memory]`）
 12. [中断と構造化並行性](12-concurrency.md)：`suspend fn` 操作と呼び出しに印が不要な理由、`Async` と `Immediate`、即座または後で再開するハンドラ、中断点でのみ切り替わるファイバ上のタスク、`Task.Group` と `Task.Background`、コンビネータ、割り込み、失敗の原因と `Exit.attempt`、`Deferred`・`Semaphore`・`Queue`。（`[effect.decl]`、`[effect.async]`、`[type.effect-bound]`、`[task]`、`[dyn.suspend]`）
-13. [合成による設計](13-composition.md)：`opaque` による内部表現の隠蔽、インターフェースとしてのトレイト、インターフェースとしてのエフェクトとその実装としてのハンドラ、フィールドに保持したケイパビリティへの委譲。
-14. [型が排除するもの](14-what-types-rule-out.md)：`E` と `R` が記録するもの、`E` と `R` の包含関係、`Immediate`、漏洩できないケイパビリティ、網羅性。（`[type]`）
+13. [合成による設計](13-composition.md)：`opaque` による内部表現の隠蔽、インターフェースとしてのトレイト、インターフェースとしてのエフェクトとその実装としてのハンドラ、パラメータ付きレイヤによる配線、フィールドに保持したケイパビリティへの `by` による委譲。
+14. [型が排除するもの](14-what-types-rule-out.md)：`E` と `R`（ホスト種別を含む）が記録するもの、`E` と `R` の包含関係、`Immediate`、漏洩できないケイパビリティ、網羅性。（`[type]`、`[effect.host-kind]`）
 
 ### 第 III 部　ホストとターゲット
 
@@ -57,8 +57,8 @@
 | 知っている言語・環境 | すでに馴染みがある点 | Emela で新しい点 | 読む箇所 |
 |---|---|---|---|
 | Java | インターフェース、依存性注入、検査例外 | ケースで定義するデータ、`for` や `while` なし、クラスや継承なし | はじめに、第 I 部すべて、次に 12、13 章 |
-| Haskell | 代数的データ型、クロージャ、型クラス | モナドの代わりのエフェクト、高カインド型なし、Result 型なし | はじめに、5、6 章、第 II 部、付録 B |
-| Rust | データを持つ enum、`match`、トレイトと `derive`、`Option` | Result 型や `?` なし、所有権や借用なし、可変変数なし、エフェクト | はじめに、4〜6 章、9〜12 章、17 章 |
+| Haskell | 代数的データ型、クロージャ、型クラス | モナドの代わりのエフェクト、高カインド型なし、戻り値型の外にあるエラー（デフォルトでは `Result` なし、実験的機能 `option-error-operators` で局所変換を追加） | はじめに、5、6 章、第 II 部、付録 B |
+| Rust | データを持つ enum、`match`、トレイトと `derive`、`Option` | 戻り値型の外にあるエラー（デフォルトでは `Result` や `?` なし、実験的機能 `option-error-operators` で局所変換を追加）、所有権や借用なし、可変変数なし、エフェクト | はじめに、4〜6 章、9〜12 章、17 章 |
 | Gleam | イミュータブルな値、`for` や `while` なし、パイプ、カスタム型、JS ターゲット | 戻り値型の外にあるエラー、エフェクトとハンドラ、トレイト | はじめに、5、6、9、10、12 章 |
 | JavaScript, TypeScript, Python, C#, Kotlin, Swift | `async`/`await` や `suspend fun`、Promise、キャンセル | 関数や呼び出しに印のない中断、型付きエラー、エフェクト | はじめに、第 I 部すべて、次に 10、12 章 |
 | ZIO, Effect-TS | 型付きのエラーと要件チャネル、レイヤ、ファイバ | ダイレクトスタイル、言語機能としてのハンドラ | はじめに、5、6 章、10〜12 章 |

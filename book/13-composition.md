@@ -149,7 +149,7 @@ Account(id: "u1", name: "Ada")
 ```
 
 - `sign_up` does not know whether `Accounts` talks to a SQL database or an in-memory `Map`, or whether `Notifier` sends email or prints to the console.
-- `sign_up` takes no handler arguments or configuration records; its signature lists only the effects it needs (`uses { Accounts, Notifier }`), and wiring happens at the boundary (`layer App`, or a test `layer` under `test/`).
+- `sign_up` takes no handler arguments or configuration records; its signature lists only the effects it needs (`uses { Accounts, Notifier }`), and wiring happens at the boundary (`layer App`, a parameterized `layer AppLive(db_url: String)` that passes configuration or capabilities to its handlers and handler members, or a test `layer` under `test/`).
 - Each handler's own requirements (`State[Map[String, Account]]`, `Console`) stay hidden from `sign_up` and surface only where the handler is placed in a `with`.
 
 Keeping each effect focused on one role (`Accounts` separate from `Notifier`) lets every function's `uses` list show precisely what it can touch, and lets tests replace one handler without touching the rest.
@@ -195,9 +195,7 @@ handler CountingStore(inner: use Store): Store {
     self.inner.get(key)
   }
 
-  fn put(key, value) {
-    self.inner.put(key, value)
-  }
+  fn put by self.inner.put
 }
 
 fn load_pair(a: String, b: String) -> (Option[String], Option[String]) uses { Store } {
@@ -229,7 +227,8 @@ $ emela run
 Reads(count: 2)
 ```
 
-- Calling `self.inner.get(key)` does *not* add `Store` to `requires(CountingStore)`. Because `init`'s arguments are evaluated outside `with CountingStore(inner: raw)`, the compiler already knows that `raw` belongs to an enclosing `with` that outlives `CountingStore` (`[effect.use]`, `[effect.handler]`).
+- `fn put by self.inner.put` delegates `put` directly to the capability operation `self.inner.put` without repeating the parameters or body (`[effect.handler]`). The same `by e` shorthand works for `suspend fn` operations (`suspend fn fetch by self.inner.fetch`) and for functions in an `impl` (`fn encode by self.inner.encode`, chapter 9), forwarding to a capability operation, a method reference, or a function value.
+- Calling `self.inner.get(key)` or delegating with `by self.inner.put` does *not* add `Store` to `requires(CountingStore)`. Because `init`'s arguments are evaluated outside `with CountingStore(inner: raw)`, the compiler already knows that `raw` belongs to an enclosing `with` that outlives `CountingStore` (`[effect.use]`, `[effect.handler]`).
 - `raw` is a named item, so it provides nothing by name; `CountingStore` is the only unnamed provider of `Store` inside its body, so `load_pair` is guaranteed to go through the counter. Several wrappers can be stacked (`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`) without labels or ambiguity.
 - Suspension is still tracked: if `self.inner` has a `suspend fn` operation, calling it still counts for `Immediate` inside operation bodies, and calling it in `release` adds `Async` to `requires(H)`.
 

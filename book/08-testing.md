@@ -122,7 +122,7 @@ fn first_of_empty_fails() {
 
 ## Testing code with effects
 
-`countdown` prints and sleeps. A test cannot call it directly: the effects of a test must all be provided inside the test, as for `main`. A test `needs_handlers` that calls `countdown(1)` without a `with` does not compile:
+`countdown` prints and sleeps. A test cannot call it directly: the effects of a test must all be provided inside the test, as for `main` — like `main`, a test entry provides only the host effect `Async` and the host kind `ProcessHost` (`[test.constraints]`, `[effect.host]`). A test `needs_handlers` that calls `countdown(1)` without a `with` does not compile:
 
 ```console
 $ emela test

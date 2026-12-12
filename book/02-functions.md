@@ -161,7 +161,7 @@ A line break ends a statement, so there are no semicolons. An expression continu
 
 Operators higher in the table bind more tightly: `!a && b` is `(!a) && b`, and `1 + 2 * 3` is `7` (`[fn.operator]`). The pipe and `match` bind more loosely than all of these (chapter 3). A few rules are worth knowing from the start.
 
-- Arithmetic works on `Int`, `Int64` and `Float`, and both sides have the same type. `1 + 2.0` does not compile; write `1.0 + 2.0`, or convert one side with a function.
+- Arithmetic works on `Int`, `Int64`, `UInt8`, `UInt`, `UInt64` and `Float`, and both sides have the same type. `1 + 2.0` does not compile; write `1.0 + 2.0`, or convert one side with a function. Unary `-x` works only on `Int`, `Int64` and `Float`, not on unsigned integer types (write `0 - x` for wrapping negation).
 - `+` does not join strings. Use interpolation, `"#{a}#{b}"`.
 - `==` and `!=` work on types with `Eq`. `<`, `<=`, `>` and `>=` work on types with `Ord` (chapter 1) and also directly on `Float`, even though `Float` does not have `Ord` (chapter 9).
 - Comparisons do not chain. `0 < a < 3` does not compile; write `0 < a && a < 3`.
@@ -238,7 +238,7 @@ The value comes first so that code reads from left to right in the order it runs
 | `x` | Anything, and binds it to `x` |
 | `0`, `-1`, `"yes"` | A value equal to the literal |
 | `MAX_SIZE` | A value equal to a constant |
-| `Empty`, `Rect(w, h)`, `Circle(radius: r)`, `Circle(radius:)` | A value made with that constructor, with patterns for its fields |
+| `Empty`, `Shape.Empty`, `Rect(w, h)`, `Shape.Circle(radius: r)`, `Circle(radius:)` | A value made with that constructor (optionally qualified by its enum name), with patterns for its fields |
 | `User(name:, ..)` | A value of a constructor, ignoring the fields not written |
 | `(a, b)` | A tuple, element by element |
 | `[]`, `[x]`, `[x, y]`, `[x, ..rest]`, `[x, ..]` | The empty list, a list of exactly one or two elements, or a first element followed by the rest of the list |

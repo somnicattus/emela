@@ -90,6 +90,7 @@ None
 - There are no aliases. A module is known by the last part of its name.
 - Imports come first in a file, before any declaration.
 - A module, a type and a function live in separate namespaces, so the module `Email` and the type `Email` do not clash. Which one a name means depends on where it is written: `Email.parse` is the module, and `to: Email` is the type. `import Email` alone makes only the module visible; the type is then written `Email.Email`, or imported by name as `import Email.{Email}`.
+- Variants of an enum can be written qualified by their enum name (`Token.Word`, or `Lexer.Token.Word` across modules, `[module.resolution]`). On the left of `.`, a module name takes precedence over an enum name of the same name. When two enums in the same module share a variant name, qualifying with the enum name disambiguates them.
 - The modules of the standard library that the compiler knows directly, such as `List`, `String`, `Option` and `Int`, need no import. The modules under `Std` do (chapter 6).
 
 A method call (chapter 3) needs no import either. `invoice.to.to_string()` in `summary` finds `to_string` in the module that defines `Email`, because that is where the type of `invoice.to` comes from.

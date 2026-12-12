@@ -149,7 +149,7 @@ Account(id: "u1", name: "Ada")
 ```
 
 - `sign_up` は、`Accounts` が SQL データベースと通信するのかインメモリの `Map` なのか、あるいは `Notifier` がメールを送るのかコンソールに出力するのかを知りません。
-- `sign_up` はハンドラも設定レコードも引数として受け取りません。シグネチャには必要なエフェクト（`uses { Accounts, Notifier }`）だけを書き、配線は境界（`layer App`、あるいは `test/` 以下のテスト用 `layer`）で行います。
+- `sign_up` はハンドラも設定レコードも引数として受け取りません。シグネチャには必要なエフェクト（`uses { Accounts, Notifier }`）だけを書き、配線は境界（`layer App`、設定やケイパビリティをハンドラやハンドラメンバへ渡すパラメータ付き `layer AppLive(db_url: String)`、あるいは `test/` 以下のテスト用 `layer`）で行います。
 - 各ハンドラ自身の要件（`State[Map[String, Account]]` や `Console`）は `sign_up` からは隠蔽され、ハンドラを `with` に置いた箇所でのみ表に現れます。
 
 各エフェクトを 1 つの役割に絞っておく（`Accounts` と `Notifier` を分ける）ことで、どの関数の `uses` を見てもその関数が触れられる範囲が正確に分かり、テストでも他を触らずに 1 つのハンドラだけを差し替えられます。
@@ -195,9 +195,7 @@ handler CountingStore(inner: use Store): Store {
     self.inner.get(key)
   }
 
-  fn put(key, value) {
-    self.inner.put(key, value)
-  }
+  fn put by self.inner.put
 }
 
 fn load_pair(a: String, b: String) -> (Option[String], Option[String]) uses { Store } {
@@ -229,7 +227,8 @@ $ emela run
 Reads(count: 2)
 ```
 
-- `self.inner.get(key)` を呼んでも、`Store` は `requires(CountingStore)` に加わり*ません*。`init` の引数は `with CountingStore(inner: raw)` の外側で評価されるため、コンパイラは `raw` が `CountingStore` より長く生きる外側の `with` に属していることをすでに把握しています（`[effect.use]`、`[effect.handler]`）。
+- `fn put by self.inner.put` は、パラメータや本体を繰り返さずに `put` をケイパビリティ操作 `self.inner.put` へ直接委譲します（`[effect.handler]`）。同じ `by e` の記法は `suspend fn` 操作（`suspend fn fetch by self.inner.fetch`）や `impl` の関数（`fn encode by self.inner.encode`、第 9 章）でも使え、ケイパビリティ操作・メソッド参照・関数値のいずれにも転送できます。
+- `self.inner.get(key)` を呼んだり `by self.inner.put` で委譲したりしても、`Store` は `requires(CountingStore)` に加わり*ません*。`init` の引数は `with CountingStore(inner: raw)` の外側で評価されるため、コンパイラは `raw` が `CountingStore` より長く生きる外側の `with` に属していることをすでに把握しています（`[effect.use]`、`[effect.handler]`）。
 - `raw` は名前付き項目なので名前による提供を行わず、本体の中で `Store` を名前で提供する無名項目は `CountingStore` だけになります。したがって `load_pair` は確実にカウンタを通ります。ラベルも曖昧さもなく、いくつものラッパーを積み重ねられます（`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`）。
 - 中断の追跡もそのまま保たれます。`self.inner` が `suspend fn` 操作を持つ場合、操作本体からそれを呼べば `Immediate` の判定に計上され、`release` から呼べば `requires(H)` に `Async` が加わります。
 

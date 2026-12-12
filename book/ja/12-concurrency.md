@@ -52,7 +52,7 @@ $ emela run
 - `step` は通常の呼び出し構文で `delay.pause(50)` を呼び出しており、シグネチャにも `uses { Delay }` としか書いていません。関数が中断し得るかどうかは、その `R` に含まれるエフェクトから決まります。
 - `suspend fn` の実装は最後の追加パラメータとして `resume: fn(T) -> () fails {} uses {}`（`T` は操作の戻り値の型）を受け取り、実装本体自身の型は `()` でなければなりません（`[effect.handler]`）。`resume(v)` を呼ぶと、中断していた呼び出し元が呼び出しの値として `v` を受け取って再開します。継続を再開できるのは*最大 1 回*までで、2 回目の呼び出しは欠陥になります（`[dyn.suspend]`）。
 - 実際に中断するかどうかはハンドラが決めます。`InstantDelay` はその場で直接 `resume(())` を呼ぶため、`Async` を要件とし*ません*（`[effect.async]`）。`with InstantDelay { step(41) }` が `Delay` を提供すると、`R` から `Delay` が取り除かれ、`Immediate` でないエフェクトは何も加わらないため、式全体が `Immediate` なエフェクト集合を持ち、`run_immediate` を通ります。対照的に、`RealDelay` は `clock.sleep(ms)` を呼ぶため要件に `Clock` が含まれ、`with RealDelay { step(41) }` は `run_immediate` に渡せません。
-- `Async` は「後で再開する可能性がある」ことを表すホストエフェクトです（`[effect.async]`、`[effect.host]`）。ユーザーは `Async` のハンドラを書いたり `use` で取得したりできず、ホストだけが（`main`、テスト、エクスポートへ）提供します。`suspend fn` の実装が直接呼び出し以外の方法で `resume` を使う（変数に格納する、クロージャにキャプチャする、ホストのコールバックに渡す）か、`@external suspend fn` を呼び出すと、コンパイラはそのハンドラの要件に `Async` を追加します。
+- `Async` は「後で再開する可能性がある」ことを表すホストエフェクトです（`[effect.async]`、`[effect.host]`）。ユーザーは `Async` のハンドラを書いたり `<-` や `use` で取得したりできず、ホストだけが（`main`、テスト、エクスポートへ）提供します。`suspend fn` の実装が直接呼び出し以外の方法で `resume` を使う（変数に格納する、クロージャにキャプチャする、ホストのコールバックに渡す）か、`@external suspend fn` を呼び出すと、コンパイラはそのハンドラの要件に `Async` を追加します。`suspend fn name by e`（`[effect.handler]`、第 13 章）で委譲された `suspend fn` は直接再開し、`e` 自身が要求しない限り `Async` を追加しません。
 - `suspend fn` の実装内で、`resume` がすでに呼ばれた可能性がある箇所より後で中断し得る呼び出しを評価するコードはコンパイルできません（`[effect.handler]`）。呼び出し元を再開した後に続けたい処理は、代わりに `Task.Background` で開始します。
 - 通常の `fn` 操作は中断できません（`[effect.decl]`）。本体は `Immediate` な `R` を持つか、中断し得る呼び出しを一切含まない必要があります。
 
@@ -60,7 +60,7 @@ $ emela run
 
 ホスト関数に渡すコールバック（第 16 章）など、中断してはならない場所があります。言語のあらゆる関数や呼び出しに印を付ける代わりに、Emela は組み込みのエフェクト集合制約 `R: Immediate` で「中断してはならない」ことを表現します（`[type.effect-bound]`）。
 
-- エフェクトが `Immediate` であるのは、`suspend fn` も `suspend handler` メンバも持たず、かつ `Async` ではないときです。
+- エフェクトが `Immediate` であるのは、`suspend fn` も `suspend handler` メンバも持たず、かつ `Async` ではないときです。ホスト種別（`ProcessHost`、`PageHost`、`[effect.host-kind]`）も `Immediate` です。
 - エフェクト集合が `Immediate` であるのは、その要素がすべて `Immediate` であるときです（空集合は `Immediate` です）。
 
 `sleep` が `suspend fn` である `Clock` を使う関数を `run_immediate` に渡すと、コンパイルエラーになります。
@@ -254,7 +254,7 @@ $ emela run
 
 `Task.timeout` は `Clock` エフェクトを使うため、`TestClock` の下では仮想時間で動作し一瞬で完了します。
 
-## `Task.Background`、`Exit.attempt`、`Cause`
+## `Task.Background`
 
 監査ログの記録やバックグラウンドの後始末のように、結果を待たない処理を起動したい場合は `Task.Background` を使います（`[task.background]`）。
 
@@ -263,6 +263,8 @@ $ emela run
 - 本体が（正常に、あるいはエラーで）終わっても、`Background` はタスクに割り込み*ません*。`release` は、待機中に新しく開始されたタスクも含めてすべてが完了するまで待ちます。
 - バックグラウンドタスクが失敗しても、兄弟タスクや本体はそのまま動き続けます。代わりに、そのタスクがアンワインドした後にそのタスク内で `on_failure: fn(Cause[E]) -> () uses { R }` が呼ばれます。`on_failure` の `E` は空でなければならず、`on_failure` 内の欠陥は `release` 内の欠陥と同じように扱われます。
 - バックグラウンドタスクが割り込まれるのは、`Task.Background` の `with` 自体が外側から割り込まれた場合だけです（その場合、`on_failure` は呼ばれません）。
+
+## `Exit.attempt` と `Cause`
 
 タスク内や境界における失敗は、`Exit[A, E]`（`Success(A)` または `Failure(Cause[E])`）と `opaque` 型 `Cause[E]` で表されます（`[task.cause]`）。
 

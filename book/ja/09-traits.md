@@ -57,7 +57,7 @@ $ emela run
 "-> member of core"
 ```
 
-- `self` は最初のパラメータであり、その型は実装対象の型を表す `Self` です。パラメータとして `self` を取れるのはトレイトと `impl` の関数だけです（ハンドラも本体の中で `self` と `Self` を使います。第 10 章）。
+- `self` は最初のパラメータであり、その型は実装対象の型を表す `Self` です。パラメータとして `self` を取れるのはトレイトと `impl` の関数だけです。`trait` や `impl` の中では `Self` は型であり（`[trait.decl]`）、ハンドラ（第 10 章）では `self` は操作と `release` の中（`init` 以外）で使え、`Self` は `init` の中だけで使う値コンストラクタです。
 - 戻り値の型を省略したトレイト関数は `()` を返します。
 - `self` を省略し、戻り値の型だけで `Self` を使う関数も書けます（後述）。
 
@@ -156,7 +156,7 @@ Port(value: 8080)
 
 実装は `impl Type: Trait` と書きます（`[trait.impl]`）。コロンの意味は `[A: Ord]` や `trait Ord: Eq` と同じで、左側が右側を満たすことを表します。
 
-- パラメータの型と戻り値の型はトレイト宣言で固定されているため、`impl` では省略します。デフォルト実装のない関数はすべて書く必要があります。
+- パラメータの型と戻り値の型はトレイト宣言で固定されています。`impl` では戻り値の型を省略します。`self` 以外の各パラメータは（第 3 章の無名関数のパラメータと同じく）パターンであり、宣言に一致する型注釈を任意で添えられます（例：`fn insert((key, value), m)` や `fn eq(self, other: Self)`）。呼び出し時の名前付き引数のラベルは `impl` ではなくトレイト宣言のパラメータ名に従います。デフォルト実装のない関数はすべて書く必要があります。
 - 型パラメータを持つ型に対する `impl` では、ヘッドに型パラメータの境界を書きます。
 
 ```emel
@@ -211,8 +211,16 @@ True
   ```emel
   type MyDate(inner: ThirdParty.Date)
 
-  impl MyDate: Encode { ... }
+  impl MyDate: Encode {
+    fn encode by self.inner.encode
+  }
   ```
+
+- `impl` の関数がすべての引数を別の関数・メソッド・ケイパビリティ操作へそのまま転送するだけなら、パラメータリストも本体も書かずに `fn name by e` と書けます（`[trait.impl]`）。
+  - メソッド参照（`fn encode by self.inner.encode`）：`self` 以外のすべてのパラメータを `recv.f(...)` へ転送します。`by e` の中で `self` を使えるのは、トレイト関数が `self` を取る場合のメソッド参照のレシーバ内だけです。
+  - ケイパビリティ操作（`fn log by cap.log`）：すべてのパラメータをケイパビリティ操作へ転送します。
+  - 関数値（`fn compare by compare_my_float`）：すべてのパラメータ（トレイト関数が `self` を取る場合は `self` も含む）で `(e)(...)` を呼び出します。
+  `e` は呼び出しごとに評価され、そのエラーとエフェクトはトレイト宣言の範囲内に収まらなければなりません。
 
 - スーパートレイトを持つトレイトを `impl` で実装する場合、スーパートレイト側の `impl` が要求する境界がヘッドに書いた境界から導かれなければなりません。`impl Pair[A: Ord, B: Ord]: Ord` は、`A: Ord` と `B: Ord` から `A: Eq` と `B: Eq` が導かれるため受け入れられます。
 
@@ -265,7 +273,7 @@ error[E3307]: cannot infer which impl of `FromText` to use: add a type annotatio
 | `Immediate` | 中断しないエフェクト集合（第 12 章） | コンパイラが決定 |
 | `Capability` | ケイパビリティ型 `use E`（第 10 章） | コンパイラが決定 |
 
-`Immediate` や `Capability` に対して `impl` を書くとコンパイルエラーになります。
+`Immediate` や `Capability` に対して `impl` を書くとコンパイルエラーになります。組み込み型のうち、`Int`、`Int64`、`UInt8`、`UInt`、`UInt64`、`String`、`Bool` は `Eq`・`Ord`・`Show` の 3 つすべてを実装し、`Float` は `Eq` と `Show` のみを実装します。タプル、`List`、`Option`（および実験的機能 `option-error-operators` が有効な場合の `Result[A, E]`）は、それぞれの要素型が実装している場合に同じトレイトを実装します。
 
 ### `Ord` と `Float`
 

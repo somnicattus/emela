@@ -50,17 +50,20 @@ The value of the last expression of a function body is its result. `dbg` returns
 |---|---|
 | `Int` | 32-bit signed integers: `42`, `1_000_000`, `0xFF`, `0b1010` |
 | `Int64` | 64-bit signed integers |
+| `UInt8` | 8-bit unsigned integers (0 to 255) |
+| `UInt` | 32-bit unsigned integers (0 to 2³² − 1) |
+| `UInt64` | 64-bit unsigned integers (0 to 2⁶⁴ − 1) |
 | `Float` | 64-bit floating-point numbers: `3.14`, `1.0e9` |
 | `Bool` | `True` and `False` |
 | `String` | Text: `"hello"`, and `"""` for text over several lines |
 | `()` | Unit. Its only value is `()` |
 | `Never` | No values at all. Chapter 5 shows where it appears |
 
-A few rules about them come up early.
+A few rules about them come up early (`[data.basic]`, `[lex.literal]`).
 
-- An integer literal is an `Int`, unless the place it is written needs an `Int64`. It is never a `Float`: write `2.0`, not `2`, where a `Float` is needed.
-- There are no implicit conversions between number types. `Int64.from_int(n)` turns an `Int` into an `Int64`, and `Float.round(x)` turns a `Float` into an `Int`.
-- Integer arithmetic wraps around on overflow: `2147483647 + 1` is `-2147483648`. Dividing an integer by zero stops the program (a *defect*, chapter 5).
+- An integer literal is an `Int`, unless the place it is written needs an `Int64`, `UInt8`, `UInt` or `UInt64`. It is never a `Float`: write `2.0`, not `2`, where a `Float` is needed.
+- There are no implicit conversions between number types. Explicit functions convert between them — `Int64.from_int(n)`, `UInt8.from_int(n)`, `UInt.to_int64(u)`, `Float.round(x)` — and bit-preserving conversions such as `UInt.from_int_bits(n)` reinterpret the bits directly (`[api.uint8]`, `[api.uint]`, `[api.uint64]`).
+- Integer arithmetic wraps around on overflow: `2147483647 + 1` is `-2147483648` for `Int`, and unsigned types wrap modulo 2ⁿ (`255 + 1` is `0` for `UInt8`). Use `checked_add` and `checked_sub` when overflow should produce `None` instead of wrapping (`[target.number]`). Dividing an integer by zero stops the program (a *defect*, chapter 5).
 - `True` and `False` are not keywords. They are the two constructors of `Bool`, written in upper case like every constructor.
 - There is no character type. A single character is a `String` of length 1.
 
@@ -150,7 +153,7 @@ enum Shape {
 
 A variant carries named fields (`Circle`), positional fields (`Rect`), or nothing (`Empty`). One enum can mix the three forms, but one variant cannot mix named and positional fields. Variants are written one per line, or separated by commas.
 
-A variant is a constructor of its enum, not a type of its own. `Circle(radius: 1.0)` is a `Shape`, and a function cannot declare that it takes only circles. For the same reason, the fields of a variant cannot be read with `.`: a `Shape` might not be a `Circle`. To look inside, use `match`:
+A variant is a constructor of its enum, not a type of its own. `Circle(radius: 1.0)` is a `Shape`, and a function cannot declare that it takes only circles. Variants are scoped under their enum, so a variant can also be written qualified by its enum name: `Shape.Circle(radius: 1.0)`, `Shape.Empty` (`[data.enum]`). Two enums in the same module may have variants with the same name; qualifying with the enum name tells them apart. For the same reason, the fields of a variant cannot be read with `.`: a `Shape` might not be a `Circle`. To look inside, use `match`:
 
 ```emel
 enum Shape {
@@ -318,7 +321,7 @@ True
 
 Without `derive Eq`, `p == Point(1.0, 2.0)` does not compile, and without `derive Show`, neither does `"p is #{p}"`. Only `dbg` shows a value of any type, which is why it worked on the types of the earlier examples, none of which derive anything.
 
-`Int`, `Int64`, `String` and `Bool` have all three. `Float` has `Eq` and `Show` but not `Ord`, so a type with a `Float` field cannot derive `Ord`. Tuples, `List` and `Option` have each of them when their elements do. These names are traits; chapter 9 explains what a trait is and how to write one by hand.
+`Int`, `Int64`, `UInt8`, `UInt`, `UInt64`, `String` and `Bool` have all three. `Float` has `Eq` and `Show` but not `Ord`, so a type with a `Float` field cannot derive `Ord`. Tuples, `List` and `Option` have each of them when their elements do. These names are traits; chapter 9 explains what a trait is and how to write one by hand.
 
 ## Summary
 

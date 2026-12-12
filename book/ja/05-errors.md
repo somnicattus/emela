@@ -186,6 +186,8 @@ $ emela run
 
 どちらの方向にも短く変換できます。`Option` からエラーへは `Option.or_fail(opt, err)`、エラーから `Option` へは `Some(f(x)) escape { _ -> None }` と書きます。
 
+> **実験的機能（`option-error-operators`）。** `option-error-operators` を有効にすると（`[intro.experimental]`、`[error.not]`）、最小限の `Result[A, E]` 型（`[api.result]`）、フィールドを持たないエラー `Option.Missing`・`Bool.Unmet`、および局所的な変換のための後置演算子が使えるようになります（`[error.escape]`）。`!` は `None`・`False`・`Err(e)` を `fails` へ逸らし、`?` / `?T?` は `Option.Missing`・`Bool.Unmet` や名前を指定したエラー `T` を `Option`・`Bool`・`Result` に戻します。標準ライブラリの API は引き続き `Result` を返さず `fails` を使います（`[lib.api-rules]`）。
+
 ## エラーが main に到達したとき
 
 どの関数にも処理されなかったエラーが `main` に到達すると、プログラムは終了します。
