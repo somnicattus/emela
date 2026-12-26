@@ -1,4 +1,4 @@
-# 13. Designing with composition
+# 14. Designing with composition
 
 Emela has no classes, no inheritance, and no run-time dynamic dispatch. Larger programs are built by composing three small mechanisms that Part I and Part II have already introduced: `opaque` types to guard invariants, traits to abstract over data types, and effects with handlers to abstract over behavior and resources.
 
@@ -133,7 +133,7 @@ layer App {
 
 fn main() {
   (account, _) = State.run(Map.empty(), || {
-    with App {
+    with App() {
       sign_up("u1", "Ada")
     }
   })
@@ -152,7 +152,7 @@ Account(id: "u1", name: "Ada")
 - `sign_up` takes no handler arguments or configuration records; its signature lists only the effects it needs (`uses { Accounts, Notifier }`), and wiring happens at the boundary (`layer App`, a parameterized `layer AppLive(db_url: String)` that passes configuration or capabilities to its handlers and handler members, or a test `layer` under `test/`).
 - Each handler's own requirements (`State[Map[String, Account]]`, `Console`) stay hidden from `sign_up` and surface only where the handler is placed in a `with`.
 
-Keeping each effect focused on one role (`Accounts` separate from `Notifier`) lets every function's `uses` list show precisely what it can touch, and lets tests replace one handler without touching the rest.
+Keeping each effect focused on one role (`Accounts` separate from `Notifier`) lets every function's `uses` list show precisely what it can touch, and lets tests replace one handler without touching the rest. When two roles happen to share the same operations — such as an audit log and a regular console — declare a separate `effect` for the second role and write a small forwarding handler (either calling the other effect by name or delegating to a capability field as below), rather than reusing one effect for two meanings.
 
 ## Delegating to a capability held in a field
 
@@ -227,10 +227,9 @@ $ emela run
 Reads(count: 2)
 ```
 
-- `fn put by self.inner.put` delegates `put` directly to the capability operation `self.inner.put` without repeating the parameters or body (`[effect.handler]`). The same `by e` shorthand works for `suspend fn` operations (`suspend fn fetch by self.inner.fetch`) and for functions in an `impl` (`fn encode by self.inner.encode`, chapter 9), forwarding to a capability operation, a method reference, or a function value.
-- Calling `self.inner.get(key)` or delegating with `by self.inner.put` does *not* add `Store` to `requires(CountingStore)`. Because `init`'s arguments are evaluated outside `with CountingStore(inner: raw)`, the compiler already knows that `raw` belongs to an enclosing `with` that outlives `CountingStore` (`[effect.use]`, `[effect.handler]`).
-- `raw` is a named item, so it provides nothing by name; `CountingStore` is the only unnamed provider of `Store` inside its body, so `load_pair` is guaranteed to go through the counter. Several wrappers can be stacked (`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`) without labels or ambiguity.
-- Suspension is still tracked: if `self.inner` has a `suspend fn` operation, calling it still counts for `Immediate` inside operation bodies, and calling it in `release` adds `Async` to `requires(H)`.
+- `fn put by self.inner.put` delegates `put` directly to the capability operation `self.inner.put` without repeating the parameters or body (`[effect.handler]`). The same `fn name by e` shorthand works for `suspend fn` operations as well (still written `fn`, never `suspend fn`, chapter 10) and for functions in an `impl` (`fn encode by self.inner.encode`, chapter 9), forwarding to a capability operation, a method reference, or a function value.
+- Calling `self.inner.get(key)` or delegating with `by self.inner.put` does *not* add `Store` to `requires(CountingStore)`. Instead, because `raw` is passed to `init`, `raw` enters `captures(CountingStore)` and remains in the `R` of `with CountingStore(inner: raw)` (`[type.rules]`, `[effect.handler]`). The compiler therefore knows that `raw` belongs to an enclosing `with` that outlives `CountingStore`, and still tracks whether `raw` may suspend (or whether `R` is `Pure`) at the `with`.
+- `raw` is a named item, so it provides nothing by name; `CountingStore` is the only unnamed provider of `Store` inside its body, so `load_pair` is guaranteed to go through the counter. Several wrappers can be stacked (`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`) without ambiguity.
 
 When a handler instead owns a sub-resource for its lifetime (like `RepoHandler` leasing a connection in chapter 11), `init` opens the handler member (`Pool.Lease(...)`) and stores the capability in a field; again, calling operations on `self.conn` adds no extra requirement and the sub-resource is released automatically after the wrapper's `release`.
 
@@ -241,7 +240,7 @@ When a handler instead owns a sub-resource for its lifetime (like `RepoHandler` 
 | Protect a value's invariants or hide its fields | `pub opaque type` / `pub opaque enum` |
 | One canonical operation per data type, checked statically | `trait` and `impl` |
 | Swappable behavior, I/O, or test handlers | `effect` and `handler`, wired with `layer` and `with` |
-| Two roles of the same effect wired by name | Label (`effect L of E`) |
+| Two roles with similar operations wired by name | Separate `effect` + forwarding `handler` |
 | Two instances passed explicitly, or wrapping one handler around another | Named `with` item + capability parameter or field (`use E`) |
 | Scoped resource acquired and released deterministically | Handler with `init` and `release`, or handler member |
 
@@ -250,6 +249,6 @@ When a handler instead owns a sub-resource for its lifetime (like `RepoHandler` 
 - `opaque` types enforce invariants at module boundaries and keep representations free to change.
 - Traits abstract over data types with one globally coherent, statically resolved `impl` per `(Type, Trait)`.
 - Effects and handlers abstract over behavior and environment; `layer` wires them together at the edge of the program, leaving business logic dependent only on the effects it names.
-- A handler can wrap another handler of the same effect by taking `inner: use E` in `init` and storing it in a field, without adding `E` to its requirements and with its lifetime verified by `with`.
+- A handler can wrap another handler of the same effect by taking `inner: use E` in `init` and storing it in a field, recording `inner` in `captures(H)` of its `with` without adding `E` to `requires(H)`.
 
-Chapter 14 steps back and surveys the whole type and effect system: the exact set of bugs that Emela's types rule out before a program runs.
+Chapter 15 steps back and surveys the whole type and effect system: the exact set of bugs that Emela's types rule out before a program runs.

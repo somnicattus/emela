@@ -44,7 +44,7 @@ import Countdown
 import Std.Platform.{Platform}
 
 fn main() {
-  with Platform {
+  with Platform() {
     Countdown.countdown(3)
   }
 }
@@ -122,7 +122,7 @@ fn first_of_empty_fails() {
 
 ## Testing code with effects
 
-`countdown` prints and sleeps. A test cannot call it directly: the effects of a test must all be provided inside the test, as for `main` — like `main`, a test entry provides only the host effect `Async` and the host kind `ProcessHost` (`[test.constraints]`, `[effect.host]`). A test `needs_handlers` that calls `countdown(1)` without a `with` does not compile:
+`countdown` prints and sleeps. A test cannot call it directly: the effects of a test must all be provided inside the test, as for `main` — like `main`, a test entry provides only the host effects `Io` and `Async` and the host kind `ProcessHost` (`[test.constraints]`, `[effect.host]`, `[effect.host-access]`). A test `needs_handlers` that calls `countdown(1)` without a `with` does not compile:
 
 ```console
 $ emela test
@@ -180,9 +180,9 @@ fn takes_three_seconds() {
 }
 ```
 
-The outer `State.run` holds the time for `TestClock`, and the inner one holds the lines for `TestConsole`. Each test sees what `countdown` did, the lines it printed and the time it spent, without a change to `countdown` and without passing it anything. Both tests together run in well under a second.
+The outer `State.run` holds the time for `TestClock`, and the inner one holds the lines for `TestConsole`. Each test sees what `countdown` did, the lines it printed and the time it spent, without a change to `countdown` and without passing it anything. Because neither `TestClock` nor `TestConsole` reaches the host, the tested code requires neither `Io` nor `Async` (`[effect.host-access]`, `[effect.state]`). Both tests together run in well under a second.
 
-The same pattern scales to effects of your own. An application that declares its own effects, say for a database, also declares handlers for its tests, usually bundled in a layer, and a test runs the code under `with AppTest { ... }` (chapter 10).
+The same pattern scales to effects of your own. An application that declares its own effects, say for a database, also declares handlers for its tests, usually bundled in a layer, and a test runs the code under `with AppTest() { ... }` (chapter 10).
 
 ## The test root
 
@@ -215,4 +215,4 @@ Helpers for assertions, generators of test data and property testing are not in 
 
 Part I covered everything needed to write an application: data, functions, repetition, errors, effects, modules and tests. Everything in it used only the effects and handlers of the standard library.
 
-Part II is the foundation those were built from. It is for writing libraries and the boundaries of a program: traits, effects and handlers of your own, resources that are released in time, concurrent tasks, and the ways these combine to structure a larger program. Chapter 9 starts with traits, which give names to what `derive Eq, Ord, Show` has been providing since chapter 1.
+Part II is the foundation those were built from. It is for writing libraries and the boundaries of a program: traits, effects and handlers of your own, resources that are released in time, generators and `for`, concurrent tasks, and the ways these combine to structure a larger program. Chapter 9 starts with traits, which give names to what `derive Eq, Ord, Show` has been providing since chapter 1.

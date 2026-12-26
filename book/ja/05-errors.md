@@ -186,7 +186,7 @@ $ emela run
 
 どちらの方向にも短く変換できます。`Option` からエラーへは `Option.or_fail(opt, err)`、エラーから `Option` へは `Some(f(x)) escape { _ -> None }` と書きます。
 
-> **実験的機能（`option-error-operators`）。** `option-error-operators` を有効にすると（`[intro.experimental]`、`[error.not]`）、最小限の `Result[A, E]` 型（`[api.result]`）、フィールドを持たないエラー `Option.Missing`・`Bool.Unmet`、および局所的な変換のための後置演算子が使えるようになります（`[error.escape]`）。`!` は `None`・`False`・`Err(e)` を `fails` へ逸らし、`?` / `?T?` は `Option.Missing`・`Bool.Unmet` や名前を指定したエラー `T` を `Option`・`Bool`・`Result` に戻します。標準ライブラリの API は引き続き `Result` を返さず `fails` を使います（`[lib.api-rules]`）。
+> **実験的機能（`option-error-operators`）。** `option-error-operators` を有効にすると（`[intro.experimental]`、`[error.not]`）、最小限の `Result[A, E]` 型（`[api.result]`）、フィールドを持たないエラー `Option.Missing`、および局所的な変換のための後置演算子が使えるようになります（`[error.escape]`）。`!` は `None`・`Err(e)` を `fails` へ逸らし、`?` / `?T?` は `Option.Missing` や名前を指定したエラー `T` を `Option`・`Result` に戻します。標準ライブラリの API は引き続き `Result` を返さず `fails` を使います（`[lib.api-rules]`）。また、実験的機能 `ensure`（第 2 章）を有効にすると、`ensure Some(x) = opt instead { fail ... }` のように `Option` の取り出しや事前条件の検査と早期 `fail` をネストせず書けます。
 
 ## エラーが main に到達したとき
 
@@ -245,11 +245,12 @@ $ echo $?
 - コード上あり得ない状況に対する `panic(message)` や、未実装のコードに対する `todo()`。
 - 整数のゼロ除算、および `NaN` を `Int` に変換するなど、受け入れ範囲外の入力を渡された一部の操作。
 - テスト内で失敗した `assert`（第 8 章）。
-- ホストの関数が投げた例外（第 16 章）。
+- 枯渇（exhaustion）：タスクやジェネレータが互いを待ち合い、起こせるものが何もない状態（`deadlock`、第 13 章）。
+- ホストの関数が投げた例外（第 17 章）。
 
 欠陥がプログラムのトップに到達すると、標準エラーに `defect: ...` を出力し、終了コード 101 で終了するため、エラー（終了コード 1）と区別できます。終了する前にも、プログラムが保持しているリソースの解放処理は実行されます（第 11 章）。
 
-エラーを欠陥に変えるには、アームの中で `panic` を使います（`load_config(path) escape { _ -> panic("the bundled config must load") }`）。通常のコードの中で欠陥をエラーに戻すことはできません。欠陥を観測できるのは境界だけです。すなわちプログラムのトップ、テストランナー、あるいは `Exit.attempt`（第 12 章）です。
+エラーを欠陥に変えるには、アームの中で `panic` を使います（`load_config(path) escape { _ -> panic("the bundled config must load") }`）。通常のコードの中で欠陥をエラーに戻すことはできません。欠陥を観測できるのは境界だけです。すなわちプログラムのトップ、テストランナー、あるいは `Exit.attempt`（第 13 章）です。
 
 `average([])` が失敗するのは、リストが空かどうかを確認せずに長さで割っているからです。これを欠陥にすべきかエラーにすべきかは `average` の設計判断です。空リストが呼び出し側の誤りなら欠陥が適切ですし、想定すべき入力なら `average` が検査して `Option` を返すか独自のエラーで失敗すべきです。
 

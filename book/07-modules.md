@@ -146,7 +146,7 @@ A *Pome* is a project: a directory with a `Pome.toml`. It is also the unit that 
 [pome]
 name = "github.com/your-name/shop"
 version = "0.1.0"
-emela = "0.29.0"
+emela = "0.30.0"
 ```
 
 - `name` is where the Pome lives: the path of its Git repository, without `https://`. There is no central registry and no account to create. A Pome is published by pushing a Git tag such as `v0.1.0`.
@@ -177,7 +177,7 @@ It writes the dependency into `Pome.toml` and the exact versions of everything i
 
 The modules of a dependency appear under its root name, by default the last part of its path in `PascalCase`: `github.com/acme/money` gives `Money`, its `src/lib.emel` is `import Money`, and its `src/convert.emel` is `import Money.Convert`. A project can see only the Pomes it lists itself; the dependencies of a dependency are not visible to it.
 
-A Pome that calls into the host directly, through external functions (chapter 16), can do things that ordinary Emela code cannot. A project has to allow each such dependency by name, in `[external]` of its `Pome.toml`, and `emela pome add` refuses to add one that is not allowed (`--allow-external` allows it).
+A Pome that calls into the host directly, through external functions (chapter 17), can do things that ordinary Emela code cannot. A project has to allow each such dependency by name, in `[external]` of its `Pome.toml`, and `emela pome add` refuses to add one that is not allowed (`--allow-external` allows it).
 
 ### Versions of your own Pome
 

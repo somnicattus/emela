@@ -186,7 +186,7 @@ Both an `Option` and an error say that there may be no result. The standard libr
 
 Converting is short in both directions: `Option.or_fail(opt, err)` from an `Option` to an error, and `Some(f(x)) escape { _ -> None }` from an error to an `Option`.
 
-> **Experimental (`option-error-operators`).** When `option-error-operators` is enabled (`[intro.experimental]`, `[error.not]`), Emela also provides a minimal `Result[A, E]` type (`[api.result]`), the fieldless errors `Option.Missing` and `Bool.Unmet`, and postfix operators for local conversion (`[error.escape]`): `!` diverts `None`, `False`, or `Err(e)` into `fails`, and `?` / `?T?` rejoin `Option.Missing`, `Bool.Unmet`, or a named error `T` back into `Option`, `Bool`, or `Result`. Standard library APIs still use `fails` rather than returning `Result` (`[lib.api-rules]`).
+> **Experimental (`option-error-operators`).** When `option-error-operators` is enabled (`[intro.experimental]`, `[error.not]`), Emela also provides a minimal `Result[A, E]` type (`[api.result]`), the fieldless error `Option.Missing`, and postfix operators for local conversion (`[error.escape]`): `!` diverts `None` or `Err(e)` into `fails`, and `?` / `?T?` rejoin `Option.Missing` or a named error `T` back into `Option` or `Result`. Standard library APIs still use `fails` rather than returning `Result` (`[lib.api-rules]`). When the experimental `ensure` feature (chapter 2) is enabled, `ensure Some(x) = opt instead { fail ... }` also provides a flat way to unpack an `Option` or check a guard and `fail` early.
 
 ## When an error reaches main
 
@@ -245,11 +245,12 @@ Defects come from:
 - `panic(message)`, for a situation the code has ruled out, and `todo()`, for code not written yet;
 - dividing an integer by zero, and a few other operations whose input is outside what they accept, such as converting `NaN` to an `Int`;
 - a failed `assert` in a test (chapter 8);
-- an exception thrown by a function of the host (chapter 16).
+- exhaustion: tasks or generators that wait for each other with nothing able to wake them (`deadlock`, chapter 13);
+- an exception thrown by a function of the host (chapter 17).
 
 When a defect reaches the top of the program, it writes `defect: ...` to standard error and exits with code 101, so that it can be told apart from an error (1). Before it does, the clean-up of the resources the program holds still runs (chapter 11).
 
-To turn an error into a defect, `panic` in an arm: `load_config(path) escape { _ -> panic("the bundled config must load") }`. A defect cannot be turned back into an error inside ordinary code. It is observed only at a boundary: the top of the program, the test runner, or `Exit.attempt` (chapter 12).
+To turn an error into a defect, `panic` in an arm: `load_config(path) escape { _ -> panic("the bundled config must load") }`. A defect cannot be turned back into an error inside ordinary code. It is observed only at a boundary: the top of the program, the test runner, or `Exit.attempt` (chapter 13).
 
 `average([])` fails because the code divides by the length without asking whether the list is empty. Whether that should be a defect or an error is a decision about `average`: if an empty list is a mistake of the caller, the defect is right; if it is an input to expect, `average` should check it and return an `Option` or fail with an error of its own.
 

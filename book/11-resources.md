@@ -73,7 +73,7 @@ In the second block, `s.query("BAD")` fails with `Broken`, and `FakeSession`'s `
 
 - A handler value can be constructed only inside its own `init`, so there is no way to obtain a handler without entering a `with`.
 - A capability cannot leave the `with` that created it (chapter 10), so no code can touch the resource after `release` has run.
-- `release` runs once on leaving the `with`, however the body ends: normal value, `fail`, defect (`panic` or failed `assert`), or task interruption (chapter 12).
+- `release` runs once on leaving the `with`, however the body ends: normal value, `fail`, defect (`panic` or failed `assert`), or interruption (chapters 12 and 13).
 - A handler implementing several effects (`handler H: A + B`) runs its `init` once and its `release` once.
 
 ### `release` cannot fail
@@ -116,14 +116,14 @@ error[E4007]: `release` of handler `RawFile` cannot fail, but this may fail with
 1 error
 ```
 
-If cleanup calls something that can fail, handle the error inside `release` with `escape` (for example, logging it and continuing), or turn it into a defect with `panic`. The return value of `release` is discarded, so its type does not matter. Unlike a `fn` operation, `release` is allowed to call `suspend fn` operations (chapter 12), and it is not interrupted while it runs.
+If cleanup calls something that can fail, handle the error inside `release` with `escape` (for example, logging it and continuing), or turn it into a defect with `panic`. The return value of `release` is discarded, so its type does not matter. Unlike a `fn` operation, `release` is allowed to call `suspend fn` operations (chapter 13) and is not interrupted while it runs, though it must not use a capability of `Yield` (E4016, chapter 12).
 
 ## Order of initialization and release
 
 A `with` with several items (`with H1, ..., Hn { body }`) runs in four steps (`[dyn.with]`):
 
 1. Evaluate the arguments of `H(arguments)` and parameterized layers `L(arguments)` from left to right outside the `with`, before any `init` runs (for a parameterized layer, its arguments are evaluated once when at least one expanded item is not overridden, and then the pure argument expressions of its items are evaluated). Effects provided by items of this `with` are not in scope for the arguments. If an unnamed item is overridden by a later item for the same effect, its arguments are still type-checked but are not evaluated, and its `init` never runs (`[effect.with]`).
-2. Sort the items by their requirements and run each `init` once. Any unnamed item whose effect satisfies `requires(H)` of another item in the same `with` initializes first, keeping the written order where requirements do not constrain it (named items provide nothing by name, so they do not satisfy requirements). A handler member item (`E.M(...)` or `c.M(...)`, with or without `x =`, on the right of `by`, or inside a `layer`) is ordered only by `E` or `c`, not by the inner handler's requirements.
+2. Sort the items by their requirements and run each `init` once. Any unnamed item whose effect satisfies `requires(H)` of another item in the same `with` initializes first, keeping the written order where requirements do not constrain it (named items provide nothing by name, so they do not satisfy requirements, and capabilities passed via `captures(H)` come from outside the `with` and do not affect initialization order). A handler member item (`E.M(...)` or `c.M(...)`, with or without `x =`, or inside a `layer`) is ordered only by `E` or `c`, not by the inner handler's requirements.
 3. Evaluate the body.
 4. Run the `release`s in the reverse order of initialization, then return the outcome of the body (value, error, defect, or interruption).
 
@@ -182,12 +182,12 @@ fn main() {
   with SystemConsole {
     console <- Console
     console.print_line("--- success ---")
-    with LiveDb(should_fail: False), EnvConfig {
+    with LiveDb(should_fail: False), EnvConfig() {
       db <- Db
       console.print_line(db.ping())
     }
     console.print_line("--- init fails ---")
-    with LiveDb(should_fail: True), EnvConfig {
+    with LiveDb(should_fail: True), EnvConfig() {
       db <- Db
       console.print_line(db.ping())
     } escape {
@@ -224,7 +224,7 @@ A `release` runs if and only if its `init` returned a value (`[dyn.with]`):
 Defects inside `release` follow a fixed precedence so that no cleanup is skipped (`[dyn.defect]`):
 
 - If the body ended with a normal value, an error, or an interruption, a defect in `release` becomes the result of the `with`.
-- If the body already ended with a defect, that first defect stays the result, and each defect from a `release` is appended as a note (`note: the release of handler <name> also failed: <message>`).
+- If the body already ended with a defect, or if the `with` is closing its contents because of exhaustion (chapter 13), that first defect stays the result, and each defect from a `release` is appended as a note (`note: the release of handler <name> also failed: <message>`).
 - In every case, all remaining handlers still run their `release`.
 
 ## Opening resources inside `init`
@@ -286,7 +286,7 @@ handler RepoHandler(conn: use Conn): Repo {
 
 fn main() {
   with SystemConsole, PrintPool {
-    with RepoHandler {
+    with RepoHandler() {
       repo <- Repo
       repo.save("book")
     }
@@ -315,7 +315,7 @@ The lifetime of `Lease` is tied to `RepoHandler`:
 `release` runs on every normal exit, typed error, defect, and interruption. The specification lists the only three situations where a `release` may not run or may be cut off (`[dyn.with]`):
 
 - When the program cannot obtain the memory it needs, whether releases run is implementation-defined (`[dyn.memory]`).
-- When the event loop becomes empty (no pending host work and no fiber able to make progress), suspended releases are cut off, except the release of a `Task.Group` or `Task.Background`, which waits for its interrupted tasks to unwind (`[dyn.suspend]`).
+- When a `release` waits inside an exhausted `with` (`[dyn.suspend]`, chapter 13): if all code inside that `with` waits again for something made by that `with` or a `with` inside it, the waiting `release`s are cut off there, and `Exit.attempt` does not observe it. The `release` of `Tasks`, `Task.Background`, or `Generator` is not cut off: it closes the code it waits for and waits for it to unwind.
 - When the process itself ends abruptly (via an OS signal such as Ctrl-C, an external function calling `abort`, or calling an `@export` function while a launch is already running on the same thread), no further Emela code runs.
 
 In all other cases, entering a `with` and leaving it are strictly balanced.
@@ -324,9 +324,9 @@ In all other cases, entering a `with` and leaving it are strictly balanced.
 
 - Resources are managed by handlers (`init` and `release`) scoped to `with`, not by destructors on values.
 - `release` runs once for every handler whose `init` returned a value, whether the body returns normally, fails, dies with a defect, or is interrupted.
-- `release` must have an empty error set `E`, may call suspending operations, and is not interrupted while running.
+- `release` must have an empty error set `E`, may call suspending operations (except `Yield`), and is not interrupted while running.
 - Within one `with`, arguments evaluate left to right outside the `with`, handlers initialize in requirement order, and releases run in reverse initialization order.
 - A handler's `init` can open handler members directly (`Pool.Lease(...)`) and store their capabilities in fields; those sub-handlers are released in reverse order *after* the owning handler's `release`.
-- Defects in `release` never skip remaining releases; when the body already died with a defect, release defects are recorded as notes.
+- Defects in `release` never skip remaining releases; when the body already died with a defect (or the `with` is closing due to exhaustion), release defects are recorded as notes.
 
-Chapter 12 builds on effects, handlers, and `release` to introduce suspension and structured concurrency.
+Chapter 12 builds on handlers and `release` to introduce pull-based suspension with generators and `for`.

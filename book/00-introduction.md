@@ -14,7 +14,7 @@ Emela keeps three things simple, and every feature of the language belongs to on
 
 A few decisions follow from these and do not change (`[intro.premises]`):
 
-- Values never change, and there is no `for` or `while` that changes a variable on each pass. Repetition is written with functions over collections, or with functions that call themselves, which a `loop` expression writes in place.
+- Values never change, and there is no `while` or loop that mutates a variable on each pass. Repetition is written with functions over collections, with functions that call themselves (which a `loop` expression writes in place), or with `for` over a generator, which binds a fresh variable for each value.
 - There is no null. A value that may be missing has an `Option` type.
 - Errors are not effects. A function's errors are in its type, apart from its effects, and a mistake in the program, such as dividing by zero, is a third thing, a *defect*, which no type mentions.
 - There are no implicit conversions between types and no operators defined by users.
@@ -93,7 +93,7 @@ fn receipt(order: List[String]) -> () fails UnknownItem uses { Console } {
 }
 
 fn main() {
-  with Platform {
+  with Platform() {
     receipt(["doppio", "cake", "tea"])
     console <- Console
     receipt(["espresso", "scone"]) escape {
@@ -133,7 +133,7 @@ Read from the top, the program uses most of Part I.
 - `parse` and `price` take values apart with `match`, which has to handle every case. A new kind of item would not compile until `price` handles it (chapter 2).
 - `receipt` chains its steps with the pipe `|>`, passes functions to `List.map`, and adds up the prices with `List.fold` instead of a loop (chapters 3 and 4).
 - `parse` can fail with `UnknownItem`, and says so in its type. `receipt` does not handle the error, so the error goes on through `List.map` to its caller, and `receipt` says `fails UnknownItem` too. `main` handles it with `escape` (chapter 5).
-- `receipt` prints, so its type says `uses { Console }`. It does not choose how printing is done: `main` provides the handlers of the platform with `with Platform`, and the test provides `TestConsole`, which collects the lines in a list instead (chapters 6 and 8).
+- `receipt` prints, so its type says `uses { Console }`. It does not choose how printing is done: `main` provides the handlers of the platform with `with Platform()`, and the test provides `TestConsole`, which collects the lines in a list instead (chapters 6 and 8).
 
 The same program runs on WebAssembly without a change:
 
@@ -143,7 +143,7 @@ $ emela run --target wasm
 sorry, no scone
 ```
 
-`emela run --target native` builds an executable with the C compiler. The specification requires the same result from all three targets; chapter 15 explains what that covers and where the targets differ today.
+`emela run --target native` builds an executable with the C compiler. The specification requires the same result from all three targets; chapter 16 explains what that covers and where the targets differ today.
 
 ## How to read this book
 

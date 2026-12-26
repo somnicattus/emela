@@ -1,6 +1,6 @@
 # 10. Defining effects and handlers
 
-Chapter 6 used the effects and handlers of the standard library. This chapter shows how to declare your own: `effect` defines an interface of operations, `handler` implements them, capability values (`use E`) let you pass a specific handler explicitly without letting it outlive its `with`, handler members open scoped resources on demand, `layer` bundles handlers and handler members together, and labels distinguish multiple uses of the same effect (`[effect]`).
+Chapter 6 used the effects and handlers of the standard library. This chapter shows how to declare your own: `effect` defines an interface of operations, `handler` implements them, capability values (`use E`) let you pass a specific handler explicitly without letting it outlive its `with`, handler members open scoped resources on demand, and `layer` bundles handlers and handler members together (`[effect]`).
 
 ## Declaring an effect and a handler
 
@@ -45,12 +45,13 @@ $ emela run
 
 - `PrefixLogger(prefix: String)` declares a field `prefix`. Any handler with fields must declare an `init` block, which runs once when entering `with` and constructs the handler value with `Self(...)`. A handler without fields needs no `init`, though it may write one (returning `Self`) when it has setup work. A handler value can be constructed only inside its own `init`, so `init` and `release` can never be skipped.
 - `init(prefix: String)` takes parameters whose types are written explicitly; callers supply them at the `with` as `PrefixLogger(prefix: "app")`. Arguments are evaluated outside the `with`, before any `init` runs (`[effect.with]`).
-- Parameter and return types of operations come from `effect Logger`. The handler omits the return type; each parameter is a pattern (just like a parameter of an anonymous function) and may carry an optional type annotation matching the effect declaration (`fn on_event(_)`, `fn info(msg: String)`). An operation that forwards directly to another function, method, or capability operation may also be written `fn name by e` (or `suspend fn name by e` for a `suspend fn` operation; chapter 13). Inside an operation body or `release`, `self` refers to the handler value and gives read access to its fields (`self.prefix`). `self` is also a capability of the handler and can be passed to a parameter of type `use Logger`.
+- Parameter and return types of operations come from `effect Logger`. The handler omits the return type; each parameter is a pattern (just like a parameter of an anonymous function) and may carry an optional type annotation matching the effect declaration (`fn on_event(_)`, `fn info(msg: String)`). Even when an effect declares a `suspend fn` operation (chapter 13), the handler implements it with plain `fn` (writing `suspend fn` in a handler is a compile error, E4017). An operation that forwards directly to another function, method, or capability operation may also be written `fn name by e` (chapter 14). Inside an operation body or `release`, `self` refers to the handler value and gives read access to its fields (`self.prefix`). `self` is also a capability of the handler and can be passed to a parameter of type `use Logger`.
 - `PrefixLogger` uses `Console` inside `info`. An operation cannot write `uses`, and a handler header lists no requirements: the union of the effects used in `init`, `release`, and all operation bodies is the handler's *requirements* (`requires(H)`), which must be provided where the handler is placed in a `with`. Because requirements stay on the handler, replacing `PrefixLogger` with another handler never changes the `uses` of `work`.
 - An operation in an `effect` may declare `fails E`. Its implementations may raise only errors within `E`, so replacing the handler never changes the caller's `E` either.
-- A handler may implement several effects sharing one `self` (`handler SystemTx(conn: Connection): Query + Execute`), as long as their operation names do not clash. Both effects and handlers may take ordinary type parameters (`effect State[S]`, `handler Memory[S](value: S): State[S]`). Every type parameter of a handler must appear in its effects, in a field's type, or in an `init` parameter's type, and its type arguments are determined once at each `with`, `layer`, or `by` site (`[effect.with]`).
+- A handler may implement several effects sharing one `self` (`handler SystemTx(conn: Connection): Query + Execute`), as long as their operation names do not clash. Both effects and handlers may take ordinary type parameters (`effect State[S]`, `handler Memory[S](value: S): State[S]`). Every type parameter of a handler must appear in its effects, in a field's type, or in an `init` parameter's type, and its type arguments are determined once at each `with` or `layer` site (`[effect.with]`).
+- An item in a `with` or `layer` carries parentheses when something is made or run for it, even with no arguments (`[effect.with]`): a handler that has an `init`, fields, or a `release` (`AppLogger()`), a built-in `@intrinsic` handler (`Tasks()`, `Queue(...)`, `Generator(...)`), a `layer` (`Platform()`, `AppBase()`), and a handler member (`Vault.Open(...)`) must have parentheses. A stateless handler with only operations and inner handlers (`SystemConsole`, `MemoryStore`, `ConsoleVault`) must *not* have parentheses (E4104).
 
-An effect declared in source must have at least one operation or handler member. Only the built-in host effect `Async` (`[effect.host]`) and the per-module `External` effect (`[effect.external]`) have none. `ProcessHost` and `PageHost` are not effects at all: they are *host kinds* — requirements on what kind of host launches the program, with no operations or handlers (`[effect.host-kind]`).
+An effect declared in source must have at least one operation or handler member. Only the built-in host effects `Async` (`[effect.host]`) and `Io` (`[effect.host-access]`) and the per-module `External` effect (`[effect.external]`) have none. A handler declared in a module removes that module's `External` from its `init`, `release`, and operation bodies, but does *not* remove `Io` — every handler that calls into the host leaves `Io` in the `R` of its `with` (chapters 15 and 17). `ProcessHost` and `PageHost` are not effects at all: they are *host kinds* — requirements on what kind of host launches the program, with no operations or handlers (`[effect.host-kind]`).
 
 ## State and stateful handlers
 
@@ -102,9 +103,9 @@ Some("Ada")
 [("u1", "Ada")]
 ```
 
-- `State[S]` provides `get() -> S`, `set(value: S) -> ()`, and `update(f: fn(S) -> S) -> ()`. Because `f` in `update` is pure, `update` runs atomically even when tasks share the state (chapter 12).
+- `State[S]` provides `get() -> S`, `set(value: S) -> ()`, and `update(f: fn(S) -> S) -> ()`. Because `f` in `update` is pure, `update` runs atomically even when tasks share the state (chapter 13).
 - `State.run(initial, body)` provides `State[S]` to `body` and returns `(result, final_state)`, removing `State[S]` from `R`. If `body` fails with an error, the state is discarded and only the error propagates; to keep the state on failure, `escape` inside `body`.
-- Effects with different type arguments are distinct in `R`: `State[Int]` and `State[String]` do not collide. To keep two states of the same underlying type apart, wrap them in distinct single-field types (`type Hits(n: Int)`, `type Misses(n: Int)`) or use labels (below).
+- Effects with different type arguments are distinct in `R`: `State[Int]` and `State[String]` do not collide. To keep two states of the same underlying type apart, wrap them in distinct single-field types (`type Hits(n: Int)`, `type Misses(n: Int)`).
 
 ## Named `with` items and capability types `use E`
 
@@ -154,9 +155,10 @@ $ emela run
 - `app` and `audit` are *capabilities* (or *capability values*): values representing an initialized handler, with type `use Logger`. Operations are called on them directly (`primary.info(msg)`).
 - As in chapter 6, enclosing a `with` item list in parentheses (`with (item1, item2, ...) { ... }`) lets it span multiple lines with an optional trailing comma (`[effect.with]`).
 - A named item provides nothing by name: `with app = PrefixLogger(...)` makes `app` available through that binding, and does not provide `Logger` to `log <- Logger` or to requirements of other items in the same `with`. A named item is never overridden by a later item either.
-- A `layer` (below) cannot be bound as a named item (`with x = Platform` does not compile), and neither can a label item that makes no new handler (below).
+- A `layer` (below) cannot be bound as a named item (`with x = Platform()` does not compile).
 - `log <- Logger` is an *effect alias*, not a value: it can appear only as `log.op(...)` or `log.op`, and cannot be passed to a parameter of type `use Logger`.
-- `use E` is a type and can appear in parameters, fields, tuples, lists, and return types. A handler implementing several effects produces a value of type `use E1 + E2`, which can be passed where `use E1` is expected (narrowing to only the operations of `E1`). A generic function that accepts any capability writes `[C: Capability]` (`[trait.builtin]`). `use E` satisfies no other trait: two capabilities cannot be compared with `==`.
+- `use E` is a type and can appear in parameters, fields, tuples, lists, and return types. A handler implementing several effects produces a value of type `use E1 + E2`, which can be passed where `use E1` is expected (narrowing to only the operations of `E1`). An unconstrained type parameter `[C]` accepts capability types directly; `use E` satisfies no trait, so two capabilities cannot be compared with `==`.
+- When a capability (or a value whose type contains one) is passed as an argument to a handler's `init`, that capability is recorded in `captures(H)` and stays in the `R` of the `with` that opens the handler (`[type.rules]`). Because `captures(H)` comes from outside the `with`, no item of the same `with` provides it, and the enclosing `with` still tracks its lifetime and whether it may suspend (chapters 14 and 15).
 
 ## Handler members
 
@@ -212,8 +214,8 @@ close orders
 ```
 
 - Every handler of `Vault` must implement `Open` as an inner `handler` with the same `init` parameters and `fails` clause. An inner handler cannot be named outside its outer handler, cannot refer to the `self` of its outer handler, and adds its own requirements to those of the outer handler (`ConsoleVault`).
-- A handler member can be opened as a named `with` item (`with bucket = Vault.Open(...)` or, through a capability, `with bucket = vault.Open(...)`), as an unnamed `with` item (`with Vault.Open(...)`, which provides its effect by name), inside a `layer` (below), on the right of `by` for a label (`L by Vault.Open(...)`), or inside another handler's `init` (chapter 11). Its `release` runs when that `with` ends.
-- A handler member that may suspend when opened or released is declared `suspend handler` (as `Semaphore.Permits` is in chapter 12). Without `suspend`, its `init` and `release` cannot suspend.
+- A handler member can be opened as a named `with` item (`with bucket = Vault.Open(...)` or, through a capability, `with bucket = vault.Open(...)`), as an unnamed `with` item (`with Vault.Open(...)`, which provides its effect by name), inside a `layer` (below), or inside another handler's `init` (chapter 11). Its `release` runs when that `with` ends.
+- A handler member that may suspend when opened or released is declared `suspend handler` (as `Semaphore.Permits` is in chapter 13). Without `suspend`, its `init` and `release` cannot suspend.
 
 ## Bundling handlers with `layer`
 
@@ -253,7 +255,7 @@ handler AppLogger(prefix: String): Logger {
 }
 
 layer AppLive(name: String) {
-  AppLogger
+  AppLogger()
   StaticConfig(name:)
   SystemConsole
 }
@@ -276,67 +278,14 @@ $ emela run
 [staging] ready
 ```
 
-- The order of items in a `layer` has no meaning. `AppLive` lists `AppLogger` before `StaticConfig`, even though `AppLogger`'s `init` uses `Config`. The compiler orders initialization from `requires(H)` and runs `release` in the reverse order (`[dyn.with]`, chapter 11).
-- A `layer` may declare parameters with concrete types (`layer AppLive(name: String)`), including capability parameters (`use E`) or capability-bound types. Arguments are passed when the layer is opened in a `with` or in another `layer`, and are evaluated once outside the `with` before any `init` runs.
-- An item in a `layer` may pass arguments (`StaticConfig(name:)`, `Vault.Open(scope: "orders")`), and those arguments must be pure expressions (empty `E` and `R`) because layer items have no evaluation order — they may reference the layer's parameters and combine them with pure functions. To pass a value computed with effects or errors, take it as a parameter of the layer (or list the handler separately in `with`).
-- A `layer` may include handler member items, either by effect name (`Vault.Open(scope: "orders")`) or through a capability parameter of the layer (`vault.Open(scope: "orders")`), providing the member's effects by name. Named items (`x = ...`) and label items cannot appear in a `layer`.
+- The order of items in a `layer` has no meaning. `AppLive` lists `AppLogger()` before `StaticConfig`, even though `AppLogger`'s `init` uses `Config`. The compiler orders initialization from `requires(H)` and runs `release` in the reverse order (`[dyn.with]`, chapter 11).
+- A `layer` may declare parameters with concrete types (`layer AppLive(name: String)`), including capability parameters (`use E`) or capability-bound types. Arguments are passed when the layer is opened in a `with` or in another `layer`, and are evaluated once outside the `with` before any `init` runs. A layer without parameters is opened with empty parentheses (`AppBase()`, `Platform()`).
+- An item in a `layer` may pass arguments (`StaticConfig(name:)`, `Vault.Open(scope: "orders")`), and those arguments must be pure expressions (empty `E` and `R`, so not even `Io`) because layer items have no evaluation order — they may reference the layer's parameters and combine them with pure functions. To pass a value computed with effects or errors, take it as a parameter of the layer (or list the handler separately in `with`).
+- A `layer` may include handler member items, either by effect name (`Vault.Open(scope: "orders")`) or through a capability parameter of the layer (`vault.Open(scope: "orders")`), providing the member's effects by name. Named items (`x = ...`) cannot appear in a `layer`.
 - Two items in a `layer` providing the same effect do not compile, and neither do cycles among layers or among handler requirements.
 - A layer may leave some requirements unsatisfied to be provided by an outer `with`. Listing a handler after a layer in a `with` (`with AppLive(name: "billing"), StaticConfig(name: "staging")`) replaces only that handler; the overridden handler is not even initialized (`[effect.with]`).
 
-## Labels
-
-Sometimes a program uses the same effect for two distinct roles, such as an audit log and a debug log that both use `Console`, without threading capability parameters through every function. A *label* declares a separate effect that shares another effect's operations (`[effect.label]`):
-
-```emel
-import Std.Console.{Console, SystemConsole}
-
-effect AuditLog of Console
-effect DebugLog of Console default
-
-handler PrefixConsole(tag: String): Console {
-  init(tag: String) {
-    Self(tag:)
-  }
-
-  fn print_line(text) {
-    console <- Console
-    console.print_line("[#{self.tag}] #{text}")
-  }
-
-  fn print_error_line(text) {
-    console <- Console
-    console.print_error_line("[#{self.tag}] #{text}")
-  }
-}
-
-fn emit(msg: String) -> () uses { Console } {
-  console <- Console
-  console.print_line(msg)
-}
-
-fn process() -> () uses { AuditLog, DebugLog } {
-  with AuditLog { emit("order accepted") }
-  with DebugLog { emit("cache hit") }
-}
-
-fn main() {
-  with SystemConsole, AuditLog by PrefixConsole(tag: "AUDIT") {
-    process()
-  }
-}
-```
-
-```console
-$ emela run
-[AUDIT] order accepted
-cache hit
-```
-
-- `effect AuditLog of Console` is a separate effect in `R` with the same operations and handler members as `Console`. You can call its operations directly through an effect alias (`audit <- AuditLog`), or serve `Console` from it with `with AuditLog { ... }` so ordinary functions like `emit` write to `AuditLog`.
-- Its underlying effect must be a user effect (not another label or a built-in effect such as `Async` or `TaskGroup`). You cannot write `handler H: AuditLog`; instead you plug in any handler of `Console` with `AuditLog by H`, or merge it back into `Console` with `AuditLog by Console`.
-- `PrefixConsole` implements `Console` and also uses `Console` inside `print_line`. A handler's requirement on its own effect is satisfied by the outer `Console` (here `SystemConsole` in the same `with`), not by itself, so it does not call itself (`[effect.with]`).
-- `effect DebugLog of Console default` is provided automatically to the body of any unnamed item that provides `Console` (here `SystemConsole`), unless overridden by an explicit `DebugLog by P`. A `default` label does not satisfy requirements of other handlers in the same `with`, and a named item does not provide it. A label without `default` must be provided explicitly, so an audit log can never silently fall back to standard output.
-- Labels also work on parameterized effects with concrete type arguments, such as `effect Hits of State[Int]`.
+When a program needs two distinct roles with similar operations — such as an audit log and a regular console — it either passes two named capabilities (`use Console`) or declares a separate `effect` with a forwarding handler (chapter 14).
 
 ## Why capabilities cannot leak
 
@@ -385,11 +334,11 @@ An effect alias (`log <- Logger`) behaves differently: it is not a capability of
 
 ## Summary
 
-- `effect` declares operations (optionally with `fails`, never `uses`) and optional handler members. `handler Name(fields): Effect` implements them; its requirements are inferred from `init`, `release`, and its operation bodies.
+- `effect` declares operations (optionally with `fails`, never `uses`) and optional handler members. `handler Name(fields): Effect` implements them with plain `fn` (even for `suspend fn` operations); its requirements are inferred from `init`, `release`, and its operation bodies, and handlers that reach the host leave `Io` in `R`.
+- Items in `with` or `layer` that initialize, run, or open something take parentheses (`AppLogger()`, `Platform()`, `Vault.Open(...)`); stateless handlers with only operations and inner handlers (`SystemConsole`, `MemoryStore`) do not.
 - Mutable state lives in `State[S]`, run with `State.run(initial, body)`. Stateful and test handlers require `State[S]`.
-- A named `with` item (`with x = H`) binds a capability value of type `use E` and does not provide `E` by name. Capabilities can be passed to functions, narrowed (`use E1 + E2` to `use E1`), and opened via handler members (`x = E.M(...)`).
+- A named `with` item (`with x = H`) binds a capability value of type `use E` and does not provide `E` by name. Capabilities can be passed to functions, narrowed (`use E1 + E2` to `use E1`), opened via handler members (`x = E.M(...)`), and passed to a handler's `init` (entering `captures(H)` in the `R` of its `with`).
 - `layer` bundles handlers, handler members, and other layers, and may take parameters (including `use E` capabilities). Initialization order follows item requirements, and a later item in a `with` overrides a handler from a layer.
-- Labels (`effect L of E` and `effect L of E default`) distinguish roles of the same effect and are wired with `L` and `L by P`.
 - A capability cannot escape the `with` that created it, whether directly, in a data structure, in an error, or captured by a closure.
 
 Chapter 11 examines the full lifecycle of handlers: how `init` and `release` guarantee deterministic resource cleanup in every outcome.

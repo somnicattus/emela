@@ -150,7 +150,7 @@ $ emela run
 Port(value: 8080)
 ```
 
-An implementation may raise errors and use effects only within the range the trait declared. As a result, a generic function with `[A: FromText]` knows its own errors and effects from the trait declaration alone, regardless of which concrete type `A` turns out to be.
+An implementation may raise errors and use effects only within the range the trait declared. Because trait functions have an empty `uses` unless they declare one, an implementation of a pure trait function cannot open a handler that reaches the host (`Io`, `[effect.host-access]`, chapter 10). As a result, a generic function with `[A: FromText]` knows its own errors and effects from the trait declaration alone, regardless of which concrete type `A` turns out to be.
 
 ## Implementing a trait
 
@@ -270,10 +270,10 @@ Five traits are built into the compiler (`[trait.builtin]`):
 | `Eq` | `==`, `!=` | Allowed |
 | `Ord: Eq` | `<`, `<=`, `>`, `>=` | Allowed |
 | `Show` | `#{...}`, `inspect` | Allowed |
-| `Immediate` | Effect sets that do not suspend (chapter 12) | Determined by the compiler |
-| `Capability` | Capability types `use E` (chapter 10) | Determined by the compiler |
+| `Immediate` | Effect sets that do not suspend (chapter 13) | Determined by the compiler |
+| `Pure` | Effect sets with no effects, only host kinds (chapter 15) | Determined by the compiler |
 
-Writing an `impl` for `Immediate` or `Capability` does not compile. Among built-in types, `Int`, `Int64`, `UInt8`, `UInt`, `UInt64`, `String`, and `Bool` implement `Eq`, `Ord`, and `Show`; `Float` implements `Eq` and `Show` only; tuples, `List`, and `Option` implement each of the three when their elements do (as does `Result[A, E]` when experimental `option-error-operators` is enabled).
+Writing an `impl` for `Immediate` or `Pure` does not compile. Among built-in types, `Int`, `Int64`, `UInt8`, `UInt`, `UInt64`, `String`, and `Bool` implement `Eq`, `Ord`, and `Show`; `Float` implements `Eq` and `Show` only; tuples, `List`, and `Option` implement each of the three when their elements do (as does `Result[A, E]` when experimental `option-error-operators` is enabled).
 
 ### `Ord` and `Float`
 
@@ -386,4 +386,4 @@ Emela keeps traits small on purpose (`[trait.not]`): there are no associated typ
 - `Eq`, `Ord`, and `Show` are built in; `Float` omits `Ord` because `NaN` breaks total order. `dbg` does not require `Show`.
 - `derive` generates ordinary `impl`s for `Eq`, `Ord`, `Show`, `Encode`, `Decode`, `ObjectKey`, and `Shaped`. `Decode` and `ObjectKey` cannot be derived for `opaque` types.
 
-Chapter 10 turns to the other side of abstraction: defining your own effects, handlers, layers, labels, and capabilities.
+Chapter 10 turns to the other side of abstraction: defining your own effects, handlers, layers, and capabilities.

@@ -1,11 +1,11 @@
 # 4. Repetition without changing values
 
-Emela has no `for` and no `while`. A loop of that kind works by changing a variable on each pass, a counter or a running total, and Emela variables do not change. Repetition is written in one of two ways instead:
+Emela has no `while`, and no loop that mutates a variable on each pass (`[intro.premises]`, `[fn.loop]`). A mutating loop works by changing a counter or a running total, and Emela variables do not change. In Part I, repetition is written in one of two ways instead:
 
 - with a function that goes over a collection, such as `List.map` or `List.fold`, when the work is "do this for each element";
 - with a function that calls itself — or a `loop` expression, which writes a tail-recursive one in place — when the work decides for itself when to stop.
 
-This chapter covers both, the rule that lets a function call itself a million times without running out of stack, and the `loop` expression that enforces that rule.
+Emela also has `for`, which iterates over values yielded by a generator with a fresh binding on each step. Because `for` produces `()` and is built on effects and handlers, Part II covers `for`, `Std.Seq`, and generators in chapter 12. This chapter covers collection functions, the rule that lets a function call itself a million times without running out of stack, and the `loop` expression that enforces that rule.
 
 ## Going over a list
 
@@ -54,7 +54,7 @@ Some(5)
 
 `List.fold` is the general one: the results of most of the others can be computed with it. It starts from the value `from`, and for each element in order, it calls `f` with the value so far and the element, and keeps the result as the new value so far. In `longest`, the value so far is the longest word seen yet. What a loop would keep in a variable that changes, `fold` passes from one call of `f` to the next.
 
-The functions call `f` on the elements in order, from the first, at most once each. `List.any` and `List.find` stop at the first element that answers the question. `List.each` is for functions with effects, such as printing, which chapter 6 introduces.
+The functions call `f` on the elements in order, from the first, at most once each. `List.any` and `List.find` stop at the first element that answers the question; `Map` and `Set` provide `any` and `all` with the same short-circuiting rule (`[api.std.map]`, `[api.std.set]`). `List.each` is for functions with effects, such as printing, which chapter 6 introduces.
 
 ## Functions that call themselves
 
@@ -117,6 +117,8 @@ A call is in tail position when it is:
 - the last expression of a block that is itself in tail position;
 - the body of a `match` arm, or a branch of an `if`, when the `match` or `if` is in tail position;
 - the right side of `&&` or `||` in tail position.
+
+(When the experimental `ensure` feature is enabled, the last expressions of both the rest of the block and the `instead` block are also tail positions when the enclosing block is, `[fn.loop]`, `[fn.ensure]`.)
 
 So `x + sum(rest)` is not a tail call (the addition comes after it), and neither is a call inside an anonymous function, which runs as part of some other call. A call inside the body of a `with` (chapter 6) is not a tail call either, because the `with` still has work to do after its body ends (chapter 11), and neither is a call inside an `escape` (chapter 5).
 
@@ -198,7 +200,7 @@ Some programs do need state that changes over time, such as a counter shared by 
 
 ## Summary
 
-- There is no `for` or `while`. Repetition is a `List` function, a `loop` expression, or a function that calls itself.
+- There is no `while` and no loop that mutates a variable. Pure repetition is a collection function, a `loop` expression, or a function that calls itself; `for` over generators is covered in chapter 12.
 - `List.fold` carries a value from one element to the next, in place of a variable that a loop would change.
 - A call of a function to itself in tail position takes no stack, so it can repeat any number of times. Other calls use stack, and deep enough recursion runs out of it.
 - `loop name(p: initial, ...) { body }` writes a tail-recursive repetition in place with inferred parameter types, and rejects any non-tail call to `name` at compile time.

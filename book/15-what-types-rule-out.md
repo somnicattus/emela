@@ -1,6 +1,6 @@
-# 14. What the types rule out
+# 15. What the types rule out
 
-Throughout Parts I and II, individual chapters introduced errors, effects, `Immediate`, capabilities, and `match`. Together they form one type and effect system (`[type]`). This chapter puts the pieces side by side and summarizes the guarantees the compiler checks before a program runs.
+Throughout Parts I and II, individual chapters introduced errors, effects, `Io`, `Immediate`, capabilities, and `match`. Together they form one type and effect system (`[type]`). This chapter puts the pieces side by side and summarizes the guarantees the compiler checks before a program runs.
 
 ## Every expression has three parts: `T`, `E`, `R`
 
@@ -12,7 +12,7 @@ T ! E ; R
 
 - `T` is the value type, inferred in the Hindley-Milner style. `Never` joins with any type at branch joins (`if`, `match`, `escape`) and expected-type positions, so `fail` and `panic` fit anywhere; inside type arguments, `List[Never]` and `List[Int]` remain distinct (`[type.rules]`).
 - `E` is the set of error tags the expression may raise with `fail`. Empty means the expression cannot fail with a typed error.
-- `R` is the set of effects, labels, capabilities, and host kinds (`ProcessHost`, `PageHost`, `[effect.host-kind]`) the expression needs. Empty means the expression does not depend on the environment.
+- `R` is the set of effects (including the host effects `Io` and `Async`, and per-module `External`), capabilities, and host kinds (`ProcessHost`, `PageHost`, `[effect.host-kind]`) the expression needs. Empty means the expression does not depend on the environment.
 
 A function whose `E` and `R` are both empty is *pure*.
 
@@ -24,7 +24,7 @@ How much you write in a function's signature determines what is inferred and wha
 | `fails` clause | Empty (no errors) if `-> T` is written | Fixes the function's errors to that set (the body's errors must stay within it) |
 | `uses` clause | `R` is always inferred (even with `-> T`) | Fixes the function's effects to that set (the body's effects must stay within it) |
 
-Even when `fails` or `uses` is written, the hidden error and effect sets of parameter functions and the capability sets of capability parameters are carried alongside the written set automatically. Writing `-> User` without `fails` guarantees that the function handles every error it could raise; writing `uses { Console }` guarantees that it uses no other effect. At `main`, tests, and `@export` functions, `R` must be empty except for the host effect (`Async`) and host kind (if any: `ProcessHost` for `main` and tests, the declared host kind for an entry adapter, and none for a plain `@export`) that the entry provides (`[effect.with]`, `[effect.host]`, `[effect.host-kind]`), so no required handler can ever be missing at run time.
+Even when `fails` or `uses` is written, the hidden error and effect sets of parameter functions and the capability sets of capability parameters are carried alongside the written set automatically. Writing `-> User` without `fails` guarantees that the function handles every error it could raise; writing `uses { Console }` guarantees that it uses no other effect. At `main`, tests, and `@export` functions, `R` must be empty except for the host effects (`Io` and `Async`) and host kind (if any: `ProcessHost` for `main` and tests, the declared host kind for an entry adapter, and none for a plain `@export`) that the entry provides (`[effect.with]`, `[effect.host]`, `[effect.host-access]`, `[effect.host-kind]`), so no required handler can ever be missing at run time.
 
 ## Function types and set type parameters
 
@@ -105,26 +105,30 @@ In the `Endpoint` example above, `pure_echo` (with empty `E` and `R`) is placed 
 
 Containment of `E` and `R` is the only form of subtyping in Emela (`[type.not]`). Value types themselves have no subtyping.
 
-## `Immediate`: ruling out unexpected suspension
+## `Immediate` and `Pure`: ruling out suspension and host effects
 
-As chapter 12 showed, `R: Immediate` guarantees that an expression completes on the spot without suspending (`[type.effect-bound]`):
+Two built-in constraints restrict what an effect set `R` may contain (`[type.effect-bound]`):
 
-- Every `fn` operation of an `effect` (and every non-`suspend` handler member) is checked so callers can trust that calling it will never suspend, regardless of which handler is installed.
-- Callbacks passed to `@external` functions default to `Immediate` (and any written `uses` clause on them must also be `Immediate`), so host code that expects synchronous return can never receive a suspending callback.
-- Because `Immediate` is computed from the elements of `R` (with host kinds `ProcessHost` and `PageHost` also `Immediate`), and a handler that resumes on the spot removes its effect without adding `Async`, the same generic code works in both suspending and non-suspending contexts without duplicating functions.
+- **`R: Immediate`** (chapter 13) guarantees that an expression completes on the spot without suspending:
+  - Every `fn` operation of an `effect` (and every non-`suspend` handler member) is checked so callers can trust that calling it will never suspend, regardless of which handler is installed.
+  - Callbacks passed to `@external` functions default to `Immediate` (and any written `uses` clause on them must also be `Immediate`), so host code that expects synchronous return can never receive a suspending callback.
+  - Because `Immediate` is computed from the elements of `R` (with `Io`, `External`, and host kinds `ProcessHost` and `PageHost` all `Immediate`), a handler that calls nothing suspending removes its effect without adding `Async`, and built-in `Tasks`, `Queue`, `Semaphore`, and `Generator` do not require `Async`, the same generic code works in both suspending and non-suspending contexts without duplicating functions.
+- **`R: Pure`** guarantees that an effect set contains *no effects at all* — only host kinds (or nothing). Any `Pure` set is automatically `Immediate`, and no user effect, capability, `Io`, `Async`, or `External` is `Pure`.
+  - Because a handler removes its module's `External` but *not* `Io` (`[effect.host-access]`), opening `SystemConsole` or any other host handler keeps `Io` in `R`. As a result, a pure function (`E` and `R` empty) genuinely cannot reach the host.
+  - Where the language requires purity — `const` initializers, `layer` item arguments, function types written with `uses {}`, function types inside declarations, pure `trait` implementations, and callbacks passed to `@external pure fn` (chapter 17) — attempting to open a host handler is a compile error (E4301 / E4302).
 
 ## Capabilities that cannot leak
 
-Capabilities (`use E`) and capability-bound types (`type Handle uses Files`, `Task[A] uses TaskGroup`) carry hidden capability sets in their types (`[type.rules]`, `[effect.escape]`):
+Capabilities (`use E`) and capability-bound types (`type Handle uses Files`, `Task[A] uses Tasks`) carry hidden capability sets in their types (`[type.rules]`, `[effect.escape]`):
 
 - Calling an operation on a capability adds *that capability*, not the effect name `E`, to `R`. A capability is never widened to its effect name, so only the specific `with` that created it can remove it from `R`.
-- Returning a capability, returning a capability-bound value like `Task[A]`, returning a closure that captures one, or raising an error whose field holds one out of its `with` does not compile:
+- Returning a capability (such as `use Yield` from chapter 12), returning a capability-bound value like `Task[A]`, returning a closure that captures one, or raising an error whose field holds one out of its `with` does not compile:
 
 ```emel
-import Std.Task.{Task}
+import Std.Task.{Tasks}
 
 fn leak_task() {
-  with tasks = Task.Group {
+  with tasks = Tasks() {
     tasks.start(|| 1)
   }
 }
@@ -135,9 +139,9 @@ $ emela check
 error[E4405]: capability `tasks` leaves the `with` that made it
    ╭─[ src/main.emel:5:5 ]
    │
- 4 │   with tasks = Task.Group {
-   │                ─────┬────
-   │                     ╰────── made here; it ends with this `with`
+ 4 │   with tasks = Tasks() {
+   │                ───┬───
+   │                   ╰──── made here; it ends with this `with`
  5 │     tasks.start(|| 1)
    │     ────────┬────────
    │             ╰──────────
@@ -146,6 +150,7 @@ error[E4405]: capability `tasks` leaves the `with` that made it
 1 error
 ```
 
+- Passing a capability (or a capability-bound value) as an argument to another handler's `init` records it in `captures(H)` and keeps it in the `R` of that handler's `with` (`[type.rules]`, chapters 10 and 14), so wrapping a capability inside a handler field can never launder its lifetime or hide it from `Immediate` / `Pure` checks.
 - Trying to store a capability in an outer `State` or pass it to an outer handler operation also fails to type check, because the outer type was fixed before the inner `with` existed.
 - A function type with a capability parameter (`fn(use ReadFile) -> String`) quantifies over an unknown capability set, so a closure passed to it can call operations on the capability while running, but cannot return it or smuggle it out.
 
@@ -188,7 +193,7 @@ error[E3102]: non-exhaustive match: pattern `Running(_)` not covered
 - Adding a variant to an `enum` makes every `match` on it without a wildcard fail to compile until the new case is handled.
 - Redundant arms already covered by earlier unguarded arms produce a warning.
 - Even a `match` on `Never` must have at least one arm (an empty `match {}` does not compile).
-- Bindings (`x = ...`) accept only irrefutable patterns; a refutable pattern like `Some(x) = opt` does not compile.
+- Bindings (`x = ...`), `for` patterns (`for p <- ...`, chapter 12), and parameter patterns accept only irrefutable patterns; a refutable pattern like `Some(x) = opt` does not compile. Under experimental `ensure` (`[fn.ensure]`, chapter 2), an irrefutable pattern with no guard produces a warning (W3101) because its `instead` block can never run.
 - By contrast, `escape` is *not* required to be exhaustive (`[error.escape]`): an error tag is removed from `E` only when unguarded arms for that error cover all of its values (`NotFound(_)`); partial patterns (`NotFound(id: 1)`) or guarded arms leave the tag in `E` and let unmatched errors propagate to the caller.
 
 ## What the type system leaves out
@@ -205,12 +210,12 @@ The guarantees above stay predictable because of what Emela chooses *not* to inc
 - Every expression has a triple `(T, E, R)`: value type, error set, and effect set. All errors must be handled or declared in `fails`; all effects must be provided by `main` or a test.
 - Omitted `fails` and `uses` clauses are polymorphic in function parameters, inferred in return types and bindings, and empty inside declarations.
 - Containment lets functions with smaller `E` and `R` be used where larger sets are expected, reversing inside function parameters, with no general subtyping on value types.
-- `Immediate` prevents suspending code from entering non-suspending operations or host callbacks.
-- Capability tracking ensures neither capabilities (`use E`) nor capability-bound values (`Task[A]`) can outlive their `with`.
-- Exhaustive `match`, irrefutable bindings, and exact error subtraction in `escape` ensure no unhandled case silently slips through.
+- `Immediate` prevents suspending code from entering non-suspending operations or host callbacks; `Pure` and `Io` prevent code required to be pure from reaching the host.
+- Capability tracking (including `captures(H)`) ensures neither capabilities (`use E`) nor capability-bound values (`Task[A]`) can outlive their `with`.
+- Exhaustive `match`, irrefutable bindings and `for` patterns, and exact error subtraction in `escape` ensure no unhandled case silently slips through.
 
 ## The end of Part II
 
-Part II covered the foundation of the language: traits and `derive`, defining your own effects, handlers, layers, and labels, deterministic resource cleanup with `init` and `release`, suspension and structured concurrency, designing programs by composition, and the guarantees of the type and effect system.
+Part II covered the foundation of the language: traits and `derive`, defining your own effects, handlers, and layers, deterministic resource cleanup with `init` and `release`, generators and `for`, suspension and structured concurrency, designing programs by composition, and the guarantees of the type and effect system.
 
-Part III crosses the boundary to the host and targets: how the same program runs on JavaScript, WebAssembly, and native, how `@external` and `@export` bridge Emela to host code, and how the current compiler implements these features. Chapter 15 begins with the three targets.
+Part III crosses the boundary to the host and targets: how the same program runs on JavaScript, WebAssembly, and native, how `@external` and `@export` bridge Emela to host code, and how the current compiler implements these features. Chapter 16 begins with the three targets.

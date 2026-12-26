@@ -1,4 +1,4 @@
-# 13. 合成による設計
+# 14. 合成による設計
 
 Emela にはクラスも、継承も、実行時の動的ディスパッチもありません。大きなプログラムは、第 I 部と第 II 部で学んだ 3 つの小さな仕組みを合成して構築します。不変条件を守る `opaque` 型、データ型を抽象化するトレイト、そして振る舞いとリソースを抽象化するエフェクトとハンドラです。
 
@@ -133,7 +133,7 @@ layer App {
 
 fn main() {
   (account, _) = State.run(Map.empty(), || {
-    with App {
+    with App() {
       sign_up("u1", "Ada")
     }
   })
@@ -152,7 +152,7 @@ Account(id: "u1", name: "Ada")
 - `sign_up` はハンドラも設定レコードも引数として受け取りません。シグネチャには必要なエフェクト（`uses { Accounts, Notifier }`）だけを書き、配線は境界（`layer App`、設定やケイパビリティをハンドラやハンドラメンバへ渡すパラメータ付き `layer AppLive(db_url: String)`、あるいは `test/` 以下のテスト用 `layer`）で行います。
 - 各ハンドラ自身の要件（`State[Map[String, Account]]` や `Console`）は `sign_up` からは隠蔽され、ハンドラを `with` に置いた箇所でのみ表に現れます。
 
-各エフェクトを 1 つの役割に絞っておく（`Accounts` と `Notifier` を分ける）ことで、どの関数の `uses` を見てもその関数が触れられる範囲が正確に分かり、テストでも他を触らずに 1 つのハンドラだけを差し替えられます。
+各エフェクトを 1 つの役割に絞っておく（`Accounts` と `Notifier` を分ける）ことで、どの関数の `uses` を見てもその関数が触れられる範囲が正確に分かり、テストでも他を触らずに 1 つのハンドラだけを差し替えられます。監査ログと通常のコンソールのように 2 つの役割がたまたま同じ操作を持つ場合も、1 つのエフェクトに 2 つの意味を兼ねさせるのではなく、2 つ目の役割のために別の `effect` を宣言して小さな転送用ハンドラ（別エフェクトを名前で呼ぶか、次節のようにケイパビリティフィールドへ委譲する）を書きます。
 
 ## フィールドに保持したケイパビリティへ委譲する
 
@@ -227,10 +227,9 @@ $ emela run
 Reads(count: 2)
 ```
 
-- `fn put by self.inner.put` は、パラメータや本体を繰り返さずに `put` をケイパビリティ操作 `self.inner.put` へ直接委譲します（`[effect.handler]`）。同じ `by e` の記法は `suspend fn` 操作（`suspend fn fetch by self.inner.fetch`）や `impl` の関数（`fn encode by self.inner.encode`、第 9 章）でも使え、ケイパビリティ操作・メソッド参照・関数値のいずれにも転送できます。
-- `self.inner.get(key)` を呼んだり `by self.inner.put` で委譲したりしても、`Store` は `requires(CountingStore)` に加わり*ません*。`init` の引数は `with CountingStore(inner: raw)` の外側で評価されるため、コンパイラは `raw` が `CountingStore` より長く生きる外側の `with` に属していることをすでに把握しています（`[effect.use]`、`[effect.handler]`）。
-- `raw` は名前付き項目なので名前による提供を行わず、本体の中で `Store` を名前で提供する無名項目は `CountingStore` だけになります。したがって `load_pair` は確実にカウンタを通ります。ラベルも曖昧さもなく、いくつものラッパーを積み重ねられます（`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`）。
-- 中断の追跡もそのまま保たれます。`self.inner` が `suspend fn` 操作を持つ場合、操作本体からそれを呼べば `Immediate` の判定に計上され、`release` から呼べば `requires(H)` に `Async` が加わります。
+- `fn put by self.inner.put` は、パラメータや本体を繰り返さずに `put` をケイパビリティ操作 `self.inner.put` へ直接委譲します（`[effect.handler]`）。同じ `fn name by e` の記法は `suspend fn` 操作（この場合も `suspend fn` ではなく `fn` と書く、第 10 章）や `impl` の関数（`fn encode by self.inner.encode`、第 9 章）でも使え、ケイパビリティ操作・メソッド参照・関数値のいずれにも転送できます。
+- `self.inner.get(key)` を呼んだり `by self.inner.put` で委譲したりしても、`Store` は `requires(CountingStore)` に加わり*ません*。代わりに `raw` を `init` に渡しているため、`raw` が `captures(CountingStore)` に入り、`with CountingStore(inner: raw)` の `R` に残ります（`[type.rules]`、`[effect.handler]`）。これによりコンパイラは `raw` が `CountingStore` より長く生きる外側の `with` に属することを把握でき、`raw` が中断し得るかどうか（や `R` が `Pure` かどうか）も `with` の位置でそのまま追跡されます。
+- `raw` は名前付き項目なので名前による提供を行わず、本体の中で `Store` を名前で提供する無名項目は `CountingStore` だけになります。したがって `load_pair` は確実にカウンタを通ります。曖昧さもなく、いくつものラッパーを積み重ねられます（`with a = MemoryStore { with b = CachingStore(inner: a) { with CountingStore(inner: b) { ... } } }`）。
 
 ハンドラが自身のライフタイムにわたってサブリソースを所有する場合（第 11 章で接続を借りた `RepoHandler` のように）は、`init` でハンドラメンバ（`Pool.Lease(...)`）を開いてケイパビリティをフィールドに格納します。この場合も、`self.conn` の操作を呼ぶことで余計な要件が増えることはなく、サブリソースはラッパー自身の `release` の後に自動で解放されます。
 
@@ -241,7 +240,7 @@ Reads(count: 2)
 | 値の不変条件を守る、またはフィールドを隠す | `pub opaque type` / `pub opaque enum` |
 | データ型ごとに 1 つの標準的な操作を静的に検査する | `trait` と `impl` |
 | 差し替え可能な振る舞い、I/O、テスト用ハンドラ | `effect` と `handler`（`layer` と `with` で配線） |
-| 同じエフェクトの 2 つの役割を名前で配線する | ラベル（`effect L of E`） |
+| 似た操作を持つ 2 つの役割を名前で配線する | 別の `effect` + 転送用 `handler` |
 | 2 つのインスタンスを明示的に渡す、またはあるハンドラを別のハンドラでラップする | 名前付き `with` 項目 + ケイパビリティパラメータまたはフィールド（`use E`） |
 | 確定的に取得・解放されるスコープ付きリソース | `init` と `release` を持つハンドラ、またはハンドラメンバ |
 
@@ -250,6 +249,6 @@ Reads(count: 2)
 - `opaque` 型はモジュール境界で不変条件を強制し、内部表現を自由に変更できるようにします。
 - トレイトはデータ型を抽象化し、`(Type, Trait)` ごとにプログラム全体で一貫し、静的に解決される 1 つの `impl` を提供します。
 - エフェクトとハンドラは振る舞いと環境を抽象化します。`layer` がプログラムの境界でそれらを配線するため、ビジネスロジックは自身が名指しするエフェクトにしか依存しません。
-- ハンドラは `init` で `inner: use E` を受け取ってフィールドに格納することで、要件に `E` を増やすことなく、かつ `with` でライフタイムを検証された状態で同じエフェクトの別ハンドラをラップできます。
+- ハンドラは `init` で `inner: use E` を受け取ってフィールドに格納することで、`requires(H)` に `E` を増やさずに、かつ `with` の `captures(H)` でライフタイムや性質を追跡された状態で同じエフェクトの別ハンドラをラップできます。
 
-第 14 章では一歩引いて型・エフェクトシステム全体を見渡し、プログラムを実行する前に Emela の型が排除するバグの範囲を整理します。
+第 15 章では一歩引いて型・エフェクトシステム全体を見渡し、プログラムを実行する前に Emela の型が排除するバグの範囲を整理します。

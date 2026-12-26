@@ -32,7 +32,7 @@ fn double(n: Int) {
 }
 ```
 
-`double` returns an `Int`, and a caller that expects something else does not compile. The editor shows the inferred type (chapter 18). A function that other modules use usually writes its result type, so that its signature says what it returns (chapter 7).
+`double` returns an `Int`, and a caller that expects something else does not compile. The editor shows the inferred type (chapter 19). A function that other modules use usually writes its result type, so that its signature says what it returns (chapter 7).
 
 A declaration can also say which errors the function can fail with (`fails`, chapter 5) and which effects it uses (`uses`, chapter 6). The effects are inferred whenever `uses` is left out. The errors are inferred together with the result type when both are left out; a function that writes its result type and no `fails` says that it does not fail, and the compiler holds it to that.
 
@@ -316,6 +316,8 @@ error[E3102]: non-exhaustive match: pattern `Circle(_)` not covered
 This is the message for `area` above without its `Circle(_)` arm. `emela check` reports errors without building or running the program. An arm with a guard does not count as covering its pattern, because its condition might be `False`, so `area` needs the second `Circle` arm.
 
 The check also works the other way: an arm that can never be chosen, because the arms above it already match everything it would, gets a warning (W3101).
+
+> **Experimental (`ensure`).** When `ensure` is enabled (`[intro.experimental]`, `[fn.ensure]`), a block can also write an `ensure` statement to check a condition or pattern and leave the enclosing block early when it does not hold: `ensure count > 0 instead { 0 }`, or `ensure Some(x) = opt instead { default }` (optionally with `where guard`). If the condition or pattern holds, the rest of the block runs with the pattern's names in scope; otherwise the enclosing block ends with the value of the `instead` block. It rewrites to an `if` or `match` around the rest of the block, and cannot be the last statement of a block (E1116).
 
 ## Summary
 

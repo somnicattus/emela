@@ -52,7 +52,7 @@ fn report(scores: List[(String, Int)]) -> () uses { Console } {
 }
 
 fn main() {
-  with Platform {
+  with Platform() {
     report([("Ada", 90), ("Bob", 72)])
   }
 }
@@ -67,6 +67,8 @@ Bob: 72
 `uses { Console }` can be left out, as in `greet`: the effects are always inferred when there is no `uses` (chapter 2), and the editor shows them. A function that calls `greet` or `report` uses `Console` too, and so on outwards, until a `with` provides it.
 
 The effects in a type are a set, as errors are: `uses { Console, Clock }`. A function with no effects in its type does not act on the world, apart from the debugging output of `dbg` (chapter 1), and its result depends only on its arguments.
+
+Even after a `with` provides `SystemConsole` or `Platform()`, the `with` expression still carries the built-in host effect `Io` (`[effect.host-access]`): `Io` records that a computation may reach the host at all. Only program entries (`main`, tests, and entry adapters) provide `Io`, so a function whose type says `uses {}` cannot secretly print or touch the host by opening `SystemConsole` inside itself. By contrast, replacing `SystemConsole` with `TestConsole` inside `State.run` never touches the host and needs no `Io` either (chapter 8).
 
 `List.each` calls a function on each element for what that function does (chapter 4). The anonymous function here prints, so the call of `List.each` uses `Console`: the effects of a function passed as an argument go on to the call, as its errors do (chapter 3).
 
@@ -88,7 +90,7 @@ error[E4301]: effect `Console` is not provided in `main`
 1 error
 ```
 
-The only requirements that `main` may leave to the host are the host effect `Async` (being able to wait, chapter 12) and the host kind `ProcessHost` (running in an OS process) (`[effect.with]`, `[effect.host]`, `[effect.host-kind]`).
+The only requirements that `main` may leave to the host are the host effects `Io` (reaching the host) and `Async` (waiting on the host, chapter 13), and the host kind `ProcessHost` (running in an OS process) (`[effect.with]`, `[effect.host]`, `[effect.host-access]`, `[effect.host-kind]`).
 
 ## Providing effects
 
@@ -96,7 +98,7 @@ The only requirements that `main` may leave to the host are the host effect `Asy
 
 ```emel
 with (
-  Platform,
+  Platform(),
   TestConsole,
 ) {
   countdown(3)
@@ -106,9 +108,9 @@ with (
 The standard library has a handler for each effect of the platform, named after the effect with `System` in front: `SystemConsole`, `SystemClock`, `SystemRandom`, and so on (`[lib.layers]`). Two *layers* bundle them:
 
 - `Platform` (in `Std.Platform`) has the handlers that every host has: Console, Clock, Random and Http.
-- `Process` (in `Std.Process`) has `Platform` and the handlers that need a process: its arguments, standard input and output, environment variables, files and TCP.
+- `Process` (in `Std.Process`) has `Platform()` and the handlers that need a process: its arguments, standard input and output, environment variables, files and TCP.
 
-So `main` is usually `with Platform { ... }`, or `with Process { ... }` when it reads files or arguments. A layer is used in a `with` like a handler (and layers you define yourself in chapter 10 can also take arguments, as `with AppLive(url:) { ... }`).
+So `main` is usually `with Platform() { ... }`, or `with Process() { ... }` when it reads files or arguments. Layers — and handlers that initialize state or open a resource — are written with parentheses (`Platform()`, `Process()`, or with arguments such as `AppLive(url:)` in chapter 10), while stateless handlers with only operations (`SystemConsole`, `TestConsole`) are written without them (`[effect.with]`).
 
 Operations of the effects of the platform can fail. Reading a line of standard input, for example, can fail with `InvalidInput` when the input is not valid text. An operation that can fail says so with `fails` in the declaration of its effect, and a call of it fails like a call of a function that can fail (chapter 5).
 
@@ -134,7 +136,7 @@ fn countdown(from: Int) {
 
 fn main() {
   (_, lines) = State.run([], || {
-    with Platform, TestConsole {
+    with Platform(), TestConsole {
       countdown(3)
     }
   })
@@ -148,7 +150,7 @@ $ emela run
 ["3", "2", "1", "go"]
 ```
 
-`with Platform, TestConsole` takes Clock and the rest from `Platform`, and Console from `TestConsole`. `TestConsole` does not write anywhere; it appends each line to a list kept in the State effect. `State.run([], || ...)` runs a function with that list, starting empty, and returns the function's result together with the final list. `countdown` is unchanged, and still sleeps between lines on the real clock.
+`with Platform(), TestConsole` takes Clock and the rest from `Platform()`, and Console from `TestConsole`. `TestConsole` does not write anywhere; it appends each line to a list kept in the State effect. `State.run([], || ...)` runs a function with that list, starting empty, and returns the function's result together with the final list. `countdown` is unchanged, and still sleeps between lines on the real clock.
 
 This is how the code that uses an effect stays apart from the code that decides how it is done. A test uses the same mechanism to replace the console, the clock or a database with handlers it controls (chapter 8). There is nothing to pass by hand: the handler reaches every function called inside the `with`, at any depth.
 
@@ -170,15 +172,16 @@ Passing an anonymous function that prints to `evaluate` does not compile. Leavin
 
 Some operations wait. `clock.sleep(100)` in `countdown` waits a tenth of a second before the program goes on. In the declaration of `Clock`, `sleep` is a `suspend fn`, an operation that may suspend the code that calls it.
 
-Nothing marks the call: `clock.sleep(100)` is written like any other call, and so is a call of `countdown`. Whether a call can wait follows from the effects in the type of what it calls, so the program does not need to say it again at each call. Chapter 12 shows what waiting makes possible: running several tasks at the same time.
+Nothing marks the call: `clock.sleep(100)` is written like any other call, and so is a call of `countdown`. Whether a call can wait follows from the effects in the type of what it calls, so the program does not need to say it again at each call. Chapter 13 shows what waiting makes possible: running several tasks at the same time.
 
 ## Summary
 
 - An effect is something a function asks to be able to do, such as printing or reading the clock. A function uses it with `name <- Effect` and calls its operations as `name.operation(...)`.
 - The effects of a function are in its type, as `uses { A, B }`, and are inferred when `uses` is left out. They go on to every caller until a `with` provides them.
-- `with Handler { ... }` provides the effects of a handler to its block. `main` provides everything, usually with the layer `Platform` or `Process`.
+- `with Handler { ... }` provides the effects of a handler to its block; layers and handlers that initialize or open something take parentheses (`with Platform() { ... }`, `with Process() { ... }`).
+- Any handler that reaches the host leaves the host effect `Io` in `R`; only entries (`main`, tests) provide `Io`, `Async`, and `ProcessHost`.
 - A function never names its handler, so a later item in a `with` can replace one, for example `TestConsole` for `SystemConsole`.
-- Functions passed as arguments pass their effects on to the call; `uses {}` in a parameter's type accepts only functions without effects.
+- Functions passed as arguments pass their effects on to the call; `uses {}` in a parameter's type accepts only functions without effects (not even `Io`).
 - A call that may wait is written like any other call.
 
 Chapter 7 is about organizing a program into modules, and about using code from other packages.

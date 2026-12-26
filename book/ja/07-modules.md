@@ -146,7 +146,7 @@ error[E2105]: cannot construct opaque `Email` outside module `Email`
 [pome]
 name = "github.com/your-name/shop"
 version = "0.1.0"
-emela = "0.29.0"
+emela = "0.30.0"
 ```
 
 - `name` はその Pome が置かれている場所、すなわち `https://` を除いた Git リポジトリのパスです。中央レジストリはなく、アカウントを作成する必要もありません。Pome は `v0.1.0` のような Git タグをプッシュすることで公開します。
@@ -177,7 +177,7 @@ $ emela pome add --dev github:emela-lang/brix
 
 依存先のモジュールはそのルート名の下に現れます。デフォルトではパスの最後の部分を `PascalCase` にした名前です。たとえば `github.com/acme/money` なら `Money` になり、その `src/lib.emel` は `import Money`、`src/convert.emel` は `import Money.Convert` でインポートします。プロジェクトから見えるのは自身が列挙した Pome だけで、依存先がさらに依存している Pome は見えません。
 
-外部関数（第 16 章）を通じてホストを直接呼び出す Pome は、通常の Emela コードにはできないことを実行できます。そのような依存先はプロジェクトの `Pome.toml` の `[external]` で名前を指定して許可する必要があり、`emela pome add` は許可されていないものの追加を拒否します（`--allow-external` を付けると許可できます）。
+外部関数（第 17 章）を通じてホストを直接呼び出す Pome は、通常の Emela コードにはできないことを実行できます。そのような依存先はプロジェクトの `Pome.toml` の `[external]` で名前を指定して許可する必要があり、`emela pome add` は許可されていないものの追加を拒否します（`--allow-external` を付けると許可できます）。
 
 ### 自分の Pome のバージョン
 
