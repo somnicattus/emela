@@ -12,10 +12,10 @@ use emela_resolve::hir::{
     Res, Span, Stmt, StrPart, TypeKind,
 };
 use la_arena::ArenaMap;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 
-use crate::body::{BodyInfer, HandlerFacts};
+use crate::body::{BodyInfer, BodyTypes, HandlerFacts};
 use crate::check::known::KnownTypes;
 use crate::check::program_types::ProgramTypes;
 use crate::check::scc::strongly_connected;
@@ -162,16 +162,18 @@ fn check(program: &Program, options: &CheckOptions, known: Option<&KnownTypes>) 
         types.has_core = !known.add_to(program, &mut sigs, &mut types, &mut waiting_parts);
     }
     for group in groups(program, &sigs, types.has_core) {
-        let mut infer = body_infer(program, &types, &sigs, &closed, &builtins);
-        for &def in &group {
-            if sigs.get(def).is_none() {
-                infer.declare(def);
+        let body = infer_group(|not_quantified| {
+            let mut infer = body_infer(program, &types, &sigs, &closed, &builtins, not_quantified);
+            for &def in &group {
+                if sigs.get(def).is_none() {
+                    infer.declare(def);
+                }
             }
-        }
-        for &def in &group {
-            infer.infer_def(def);
-        }
-        let body = infer.finish();
+            for &def in &group {
+                infer.infer_def(def);
+            }
+            infer.finish()
+        });
         for (def, sig) in body.inferred {
             sigs.insert(def, sig);
         }
@@ -255,7 +257,8 @@ fn check(program: &Program, options: &CheckOptions, known: Option<&KnownTypes>) 
         &mut types.diags,
     );
     if !non_patterns.is_empty() {
-        let body = body_infer(program, &types, &sigs, &closed, &builtins)
+        let none = FxHashSet::default();
+        let body = body_infer(program, &types, &sigs, &closed, &builtins, &none)
             .infer_non_patterns(non_patterns, &types);
         types.exprs.extend(body.exprs);
         types.pats.extend(body.pats);
@@ -281,6 +284,7 @@ fn body_infer<'a>(
     sigs: &'a Signatures,
     closed: &'a FxHashMap<DefId, EffectContext>,
     builtins: &'a Builtins,
+    not_quantified: &'a FxHashSet<ExprId>,
 ) -> BodyInfer<'a> {
     BodyInfer::new(
         program,
@@ -296,7 +300,35 @@ fn body_infer<'a>(
         closed,
         builtins,
         &types.traits,
+        not_quantified,
     )
+}
+
+/// Infers a group with `infer`, which is given the closures and local fns that their written
+/// parameter types do not quantify (`[type.rules]`). Whether one lets a capability that it
+/// receives leave is known only once the sets are solved, so the group is inferred again without
+/// quantifying those that do. That only makes more sets flow together, so one that let a
+/// capability leave still does, and this ends.
+///
+/// A program that needs none of them quantified is not rejected because of them: where an error is
+/// left (two of them bound to one type variable, `pick(f, g)`), and there is none without
+/// quantifying any, that is taken.
+fn infer_group(infer: impl Fn(&FxHashSet<ExprId>) -> BodyTypes) -> BodyTypes {
+    let mut not_quantified = FxHashSet::default();
+    let body = loop {
+        let body = infer(&not_quantified);
+        if body.letting_leave.is_empty() {
+            break body;
+        }
+        not_quantified.extend(body.letting_leave.iter().copied());
+    };
+    let fails = |body: &BodyTypes| body.diags.iter().any(|d| !d.kind.is_warning());
+    if body.self_quantified.is_empty() || !fails(&body) {
+        return body;
+    }
+    not_quantified.extend(body.self_quantified.iter().copied());
+    let plain = infer(&not_quantified);
+    if fails(&plain) { body } else { plain }
 }
 
 /// Orders the definitions to infer (fns with bodies, consts, handlers, layers, trait default

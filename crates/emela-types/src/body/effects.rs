@@ -302,6 +302,10 @@ impl BodyInfer<'_> {
                         self.with_stack = withs;
                         self.binder = outer;
                         body_row.extend(&self.captured_caps(body));
+                        if let Some(rigid) = self.quantified_lambdas.get(&body).cloned() {
+                            let rigid: Vec<RowElem> = rigid.into_iter().map(RowElem::Cap).collect();
+                            body_row = self.subtract_elems(&body_row, &rigid);
+                        }
                         self.ctx.add_subset_of(
                             SetKind::Effects,
                             body_row,

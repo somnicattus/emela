@@ -1253,6 +1253,11 @@ impl BodyInfer<'_> {
                 .into_iter()
                 .partition(|e| matches!(e, RowElem::Cap(_)));
             if !caps.is_empty() {
+                for e in &caps {
+                    if let RowElem::Cap(cap) = e {
+                        self.note_leaving(cap);
+                    }
+                }
                 match origin {
                     Origin::Coerce { span, def, swapped } => {
                         // One made inside what does not fit leaves what made it.
@@ -2225,6 +2230,16 @@ impl BodyInfer<'_> {
         }
     }
 
+    /// `cap` goes where it cannot be. If it is what a closure receives because its written
+    /// parameter types quantify it, the closure is not quantified (`[type.rules]`).
+    fn note_leaving(&mut self, cap: &CapElem) {
+        if let CapId::Rigid { binder, .. } = cap.id
+            && self.self_quantified.contains(&binder)
+        {
+            self.letting_leave.insert(binder);
+        }
+    }
+
     /// E4405 for the capability `cap` at `span`, once per capability: the first place found is
     /// where it leaves.
     pub(super) fn push_leak(&mut self, cap: &CapElem, span: Option<Span>) {
@@ -2236,6 +2251,7 @@ impl BodyInfer<'_> {
             }
             _ => span,
         };
+        self.note_leaving(cap);
         let (from, made_at) = match cap.id {
             CapId::Item { with, item } => {
                 let made_at = match &program.exprs[with].kind {

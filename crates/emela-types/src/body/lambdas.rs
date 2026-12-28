@@ -1,16 +1,97 @@
 //! Lambdas and local fns.
 
-use emela_resolve::hir::{ExprId, LocalFn, LocalKind, Param, Span};
+use emela_resolve::hir::{ExprId, LocalFn, LocalKind, Param, Span, TypeId};
 use smol_str::SmolStr;
 
 use super::{BodyInfer, LocalFnInfo};
-use crate::decl::lower::{Omitted, Scope};
+use crate::decl::lower::{Omitted, Scope, collect_quant};
 use crate::decl::signature::param_labels;
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
 use crate::infer::{Origin, SetKind};
-use crate::ty::{CapElem, CapId, Row, RowElem, Tag, Ty};
+use crate::ty::{CapElem, CapId, FnTy, Row, RowElem, Tag, Ty};
+
+/// Whether a named type in `ty` has a quantified capability set (`EventTicket`, a type with
+/// `uses`), and whether `ty` has a quantified capability type (`use E`). Function types inside
+/// quantify their own.
+fn quantified_in(ty: &Ty, named: &mut bool, caps: &mut bool) {
+    let has = |row: &Row| row.caps().any(|c| matches!(c.id, CapId::Quant(_)));
+    match ty {
+        Ty::Fn(_) => return,
+        Ty::Set(SetKind::Caps, row) => *named |= has(row),
+        Ty::Cap(_, row) => *caps |= has(row),
+        _ => {}
+    }
+    ty.for_each_child(|c| quantified_in(c, named, caps));
+}
 
 impl BodyInfer<'_> {
+    /// The function type that the written parameter types `params` make of a closure or local fn
+    /// that nothing else gives a type to, if they have types bound to a capability (`[type.rules]`),
+    /// like `|t: Ticket| ...`. It takes one of any capability, as a function type written with the
+    /// same parameters does, so it fits where such a function is wanted. What it returns, its E
+    /// and its R are not known yet.
+    ///
+    /// With a capability type (`use E`) among them it is not quantified: the set of capabilities
+    /// is inferred from what it is called with. Nor is one that lets a capability it receives
+    /// leave: what `|t: Ticket| t` returns has the capability, so it takes those of one. That is
+    /// known once the body is checked, and the definition is then inferred again
+    /// ([`crate::check::check_program_with`]).
+    fn quantified_by_params(
+        &mut self,
+        binder: ExprId,
+        params: impl Iterator<Item = Option<TypeId>>,
+    ) -> Option<FnTy> {
+        if self.not_quantified.contains(&binder) {
+            return None;
+        }
+        let params: Vec<_> = params.collect();
+        params.iter().flatten().next()?;
+        let mut scope = Scope {
+            params: &self.type_params,
+            kinds: &self.param_kinds,
+            omitted: Omitted::Fresh(&mut self.ctx),
+            sets: true,
+            self_ty: self.self_ty.as_ref(),
+            result_caps: None,
+            quant: Some(0),
+        };
+        // The types are lowered again where they are used, which reports what is wrong with them.
+        let mut diags = Vec::new();
+        let lowered: Vec<Option<Ty>> = params
+            .into_iter()
+            .map(|ty| {
+                ty.map(|ty| {
+                    self.ty_table
+                        .lower_in(self.program, &mut scope, ty, true, &mut diags)
+                })
+            })
+            .collect();
+        let (mut named, mut caps) = (false, false);
+        for ty in lowered.iter().flatten() {
+            quantified_in(ty, &mut named, &mut caps);
+        }
+        if !named || caps {
+            return None;
+        }
+        let params: Vec<Ty> = lowered
+            .into_iter()
+            .map(|ty| ty.unwrap_or_else(|| self.ctx.new_var()))
+            .collect();
+        let mut quantified = Vec::new();
+        for ty in &params {
+            collect_quant(ty, &mut quantified);
+        }
+        let ret = self.ctx.new_var();
+        let fails = Row::var(self.ctx.new_row_var());
+        match Ty::func_sets(params, ret, fails, Row::from_elems(quantified)) {
+            Ty::Fn(f) => {
+                self.self_quantified.insert(binder);
+                Some(*f)
+            }
+            _ => None,
+        }
+    }
+
     /// A local fn (`[fn.local]`), checked at its position in the block. Its name is bound to its
     /// function type before the body is checked, so a call to itself in the body has the type
     /// being inferred and is not generalized (`[type.rules]`).
@@ -88,8 +169,31 @@ impl BodyInfer<'_> {
                     Ty::Error
                 }
             };
-            self.set_local(p.local, ty.clone());
             params.push(ty);
+        }
+        // As for a closure ([`Self::infer_lambda`]).
+        let mut rigid = Vec::new();
+        let own = (!is_loop)
+            .then(|| self.quantified_by_params(f.body, f.sig.params.iter().map(|p| p.ty)))
+            .flatten();
+        if let Some(own) = own {
+            let opened = Ty::Fn(Box::new(own)).open_quant(&mut |index, c| {
+                let cap = CapElem {
+                    id: CapId::Rigid {
+                        binder: f.body,
+                        index,
+                    },
+                    ..c.clone()
+                };
+                rigid.push(cap.clone());
+                Row::from_elems([RowElem::Cap(cap)])
+            });
+            if let Ty::Fn(opened) = opened {
+                params = opened.params.to_vec();
+            }
+        }
+        for (p, ty) in f.sig.params.iter().zip(&params) {
+            self.set_local(p.local, ty.clone());
         }
         let ret = match f.sig.ret {
             Some(ty) => self.lower_type(ty),
@@ -131,7 +235,11 @@ impl BodyInfer<'_> {
                 .union(&hidden_uses),
             None => Row::var(self.ctx.new_row_var()),
         };
-        let ty = Ty::func_sets(params, ret.clone(), fails.clone(), uses.clone());
+        let mut ty = Ty::func_sets(params, ret.clone(), fails.clone(), uses.clone());
+        if !rigid.is_empty() {
+            ty = self.requantify(&ty, f.body);
+            self.quantified_lambdas.insert(f.body, rigid);
+        }
         // The name belongs to the enclosing body; the parameters and the body to the local fn.
         let inner = std::mem::replace(&mut self.binder, outer);
         self.set_local(f.local, ty);
@@ -177,10 +285,14 @@ impl BodyInfer<'_> {
         span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
-        let expected_fn = match expected.map(|ty| self.ctx.shallow_resolve(ty)).as_deref() {
+        let from_outside = match expected.map(|ty| self.ctx.shallow_resolve(ty)).as_deref() {
             Some(Ty::Fn(f)) if f.params.len() == params.len() => Some(crate::FnTy::clone(f)),
             _ => None,
         };
+        // Nothing says what the closure is passed to: the parameter types written on it do.
+        let on_its_own = from_outside.is_none();
+        let expected_fn =
+            from_outside.or_else(|| self.quantified_by_params(expr, params.iter().map(|p| p.ty)));
         // Checked against a function type that quantifies capability sets, the closure receives
         // an unknown set for each (`[type.rules]`): a capability of its own scope.
         let quantified = expected_fn.as_ref().is_some_and(|f| f.quantifies());
@@ -262,9 +374,11 @@ impl BodyInfer<'_> {
                         let span = self.program.locals[param.local].span;
                         self.unify_contra_at(span, &from_context, &ty);
                         // An annotation `use E` cannot say which capabilities it holds: they are
-                        // those of the function type that the closure is checked against.
-                        if matches!(*self.ctx.shallow_resolve(&ty), Ty::Cap(..))
-                            && matches!(*self.ctx.shallow_resolve(&from_context), Ty::Cap(..))
+                        // those of the function type that the closure is checked against. The same
+                        // holds for a type bound to a capability.
+                        if quantified
+                            || matches!(*self.ctx.shallow_resolve(&ty), Ty::Cap(..))
+                                && matches!(*self.ctx.shallow_resolve(&from_context), Ty::Cap(..))
                         {
                             from_context
                         } else {
@@ -309,7 +423,7 @@ impl BodyInfer<'_> {
             def: self.current,
             swapped: false,
         };
-        match (expected, &expected_fn) {
+        match (expected, expected_fn.as_ref().filter(|_| !on_its_own)) {
             // The lambda's E and R are contained in the expected type's E and R.
             (_, Some(f)) => {
                 self.ctx

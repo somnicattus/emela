@@ -58,6 +58,10 @@ mod with;
 /// The result of inferring one group of definitions. Types have unification bindings followed.
 #[derive(Default)]
 pub(crate) struct BodyTypes {
+    /// The closures and local fns quantified by their written parameter types, and those of them
+    /// that let a capability they receive leave (`[type.rules]`).
+    pub(crate) self_quantified: FxHashSet<ExprId>,
+    pub(crate) letting_leave: FxHashSet<ExprId>,
     pub(crate) exprs: SparseMap<ExprId, Ty>,
     pub(crate) pats: SparseMap<PatId, Ty>,
     pub(crate) locals: SparseMap<LocalId, Ty>,
@@ -238,6 +242,12 @@ pub(crate) struct BodyInfer<'a> {
     /// The bodies of fns written `by e` → the type of the declaration, from when the fn is
     /// inferred until its body is (`body/delegations.rs`).
     delegated: FxHashMap<ExprId, crate::FnTy>,
+    /// The closures and local fns (by their bodies) that are not quantified by their written
+    /// parameter types, since they let a capability that they receive leave (`[type.rules]`).
+    not_quantified: &'a FxHashSet<ExprId>,
+    /// Those that are, and those of them that let one leave.
+    self_quantified: FxHashSet<ExprId>,
+    letting_leave: FxHashSet<ExprId>,
     /// Lambda expressions → the set variables of their type's error and effect sets, which
     /// include the body's E and R (`body/errors.rs`, `body/effects.rs`).
     lambda_rows: SparseMap<ExprId, (RowVar, RowVar)>,
@@ -549,6 +559,7 @@ pub(crate) fn fn_parts(program: &Program, def: DefId) -> Option<FnParts<'_>> {
 }
 
 impl<'a> BodyInfer<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         program: &'a Program,
         ty_table: &'a TyTable,
@@ -557,6 +568,7 @@ impl<'a> BodyInfer<'a> {
         closed: &'a FxHashMap<DefId, EffectContext>,
         builtins: &'a Builtins,
         traits: &'a Traits,
+        not_quantified: &'a FxHashSet<ExprId>,
     ) -> Self {
         let ctx = InferCtx::with_error_tags(ty_table.error_tags());
         BodyInfer {
@@ -578,6 +590,9 @@ impl<'a> BodyInfer<'a> {
             lambda_rows: SparseMap::new(),
             quantified_lambdas: FxHashMap::default(),
             delegated: FxHashMap::default(),
+            not_quantified,
+            self_quantified: FxHashSet::default(),
+            letting_leave: FxHashSet::default(),
             local_fns: SparseMap::new(),
             pending_handlers: Vec::new(),
             handler_bodies: Vec::new(),
@@ -1242,6 +1257,8 @@ impl<'a> BodyInfer<'a> {
             self.ctx.resolve_row_in_place(row);
         }
         BodyTypes {
+            self_quantified: self.self_quantified,
+            letting_leave: self.letting_leave,
             exprs: self.exprs,
             pats: self.pats,
             locals: self.locals,

@@ -2149,7 +2149,7 @@ pub(crate) fn quant_elem(i: u32, effects: &[Tag]) -> RowElem {
 }
 
 /// The quantified sets in `ty`, outside the function types inside it, which bind their own.
-fn collect_quant(ty: &Ty, out: &mut Vec<RowElem>) {
+pub(crate) fn collect_quant(ty: &Ty, out: &mut Vec<RowElem>) {
     match ty {
         Ty::Fn(_) => {}
         Ty::Cap(_, caps) | Ty::Set(SetKind::Caps, caps) => {
