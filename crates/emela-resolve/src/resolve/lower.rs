@@ -924,11 +924,13 @@ impl Lower<'_, '_> {
             }) else {
                 continue;
             };
+            let own = self.type_params(def, m.type_params());
             self.push_scope();
             let params = self.params(m.param_list(), LocalKind::Param);
-            let sig = self.signature(m.syntax(), Vec::new(), params, m.is_suspend());
+            let sig = self.signature(m.syntax(), own, params, m.is_suspend());
             self.pop_scope();
             let effects = self.handler_effects(m.effects());
+            self.pop_type_params();
             let kind = if m.is_dyn() {
                 MemberKind::Dyn
             } else if m.is_static() {

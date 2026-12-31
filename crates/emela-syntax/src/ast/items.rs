@@ -386,6 +386,9 @@ ast_node!(
 );
 
 impl MemberSig {
+    pub fn type_params(&self) -> Option<SyntaxNode> {
+        self.0.children().find(|n| n.kind() == TYPE_PARAM_LIST)
+    }
     pub fn is_suspend(&self) -> bool {
         token(&self.0, SUSPEND_KW).is_some()
     }

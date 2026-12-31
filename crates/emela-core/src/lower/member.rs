@@ -500,8 +500,17 @@ impl Lowerer<'_> {
                 .map(|(_, cell)| *cell)
         });
         let Some((cell, suspends)) = in_with.or(self.opened_cell) else {
-            // The type checker allows it only inside an init (E4106).
-            return call;
+            // TRIAL: opened by an expression, without a release.
+            let pair = self.module.local("opened", op.ret);
+            let handler_ty = match self.module.ty(op.ret) {
+                Type::Tuple(elems) => elems[0],
+                _ => unreachable!("a member's operation returns a pair"),
+            };
+            return Expr::Let {
+                var: pair,
+                value: Box::new(call),
+                body: Box::new(tuple_get(pair, 0, 2, handler_ty, &mut self.module)),
+            };
         };
         let pair = self.module.local("opened", op.ret);
         let (handler_ty, release_ty) = match self.module.ty(op.ret) {

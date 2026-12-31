@@ -677,6 +677,9 @@ fn member_sig(p: &mut Parser<'_>, m: Marker) {
     let dynamic = dyn_mark(p);
     p.expect(HANDLER_KW);
     decl_name(p, TYPE_NAME);
+    if p.at(L_BRACK) {
+        type_param_list(p);
+    }
     if p.at(L_PAREN) {
         param_list(p);
     } else if suspend || dynamic || !matches!(p.current(), COLON | THIN_ARROW) {

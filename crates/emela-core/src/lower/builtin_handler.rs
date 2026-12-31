@@ -133,6 +133,13 @@ impl Lowerer<'_> {
         if self.is_state(handler) {
             return self.state_handler(effect, args);
         }
+        if self.is_stateful(handler) {
+            return Some(Expr::Handler {
+                name: "Stateful".to_owned(),
+                effect,
+                ops: Vec::new(),
+            });
+        }
         let name = self.hir.defs[handler].name.to_string();
         let which = self.builtin_of(effect)?;
         let cell_ty = self.cell_ty(effect)?;

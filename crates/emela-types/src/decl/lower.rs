@@ -68,6 +68,10 @@ pub(crate) struct Hidden {
     caps: Vec<(Vec<DefId>, Row)>,
 }
 
+thread_local! {
+    static OPENS: std::cell::RefCell<FxHashMap<DefId, Vec<DefId>>> = Default::default();
+}
+
 impl Hidden {
     pub(crate) fn new(base: usize) -> Self {
         Hidden {
@@ -125,8 +129,15 @@ impl Hidden {
         self.params.push(param);
         let row = Row::from_elems([RowElem::Bound(i)]);
         self.positive_uses.extend(&row);
-        self.caps
-            .push((effects.iter().map(|t| t.def).collect(), row.clone()));
+        // TRIAL: a capability of an effect with members that an expression opens also counts for
+        // the effects of those members.
+        let mut defs: Vec<DefId> = effects.iter().map(|t| t.def).collect();
+        OPENS.with_borrow(|opens| {
+            for e in effects {
+                defs.extend(opens.get(&e.def).into_iter().flatten());
+            }
+        });
+        self.caps.push((defs, row.clone()));
         row
     }
 
@@ -462,6 +473,26 @@ impl TyTable {
     /// declaration that refers to itself passes its own sets; one that refers to a declaration
     /// that refers back to it gives that one empty sets.
     fn find_decl_caps(&mut self, program: &Program) {
+        OPENS.with_borrow_mut(|opens| {
+            opens.clear();
+            for (def, d) in program.defs.iter() {
+                if d.kind == DefKind::Effect {
+                    for &m in program.effect_members(def) {
+                        if let Some(Item::Member(m)) = program.item(m)
+                            && m.kind != emela_resolve::hir::MemberKind::Static
+                        {
+                            opens
+                                .entry(def)
+                                .or_default()
+                                .extend(m.effects.iter().filter_map(|e| match e.res {
+                                    Res::Def(e) => Some(e),
+                                    _ => None,
+                                }));
+                        }
+                    }
+                }
+            }
+        });
         let decls: Vec<DefId> = program
             .defs
             .iter()
@@ -841,7 +872,21 @@ impl TyTable {
                         None,
                         diags,
                     ) {
-                        Some(tag) => tags.push(tag),
+                        Some(tag) => {
+                            if std::env::var_os("EXP2").is_some()
+                                && !effect.args.is_empty()
+                                && (0..effect.args.len()).all(|i| self.set_kind(def, i).is_none())
+                            {
+                                let args = effect
+                                    .args
+                                    .iter()
+                                    .map(|&a| self.lower_in(program, scope, a, positive, diags))
+                                    .collect();
+                                tags.push(Tag::with_args(def, args));
+                            } else {
+                                tags.push(tag)
+                            }
+                        }
                         None => return Ty::Error,
                     }
                 }

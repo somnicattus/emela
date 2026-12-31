@@ -639,6 +639,8 @@ enum Target {
     Start(Box<StartCall>),
     /// `Exit.attempt(f)`（11.5）．
     Runtime(Box<RuntimeCall>),
+    /// TRIAL: `stateful.State(x)`: the local of x, and the state.
+    NewState(Box<(Local, Expr)>),
 }
 
 /// The mark of a call.
@@ -718,6 +720,15 @@ impl Target {
             },
             Target::Start(start) => start.apply(args),
             Target::Runtime(call) => call.apply(args),
+            Target::NewState(new) => {
+                let (x, made) = *new;
+                let [arg]: [Expr; 1] = args.try_into().expect("State takes one argument");
+                Expr::Let {
+                    var: x,
+                    value: Box::new(arg),
+                    body: Box::new(made),
+                }
+            }
         }
     }
 }
@@ -1013,7 +1024,11 @@ impl<'a> Lowerer<'a> {
             .map(|op| self.op_def(owner, op, &op_args))
             .collect();
         // Handler members follow the operations (`lower/member.rs`).
-        let members = self.hir.effect_members(def).to_vec();
+        let members = if self.is_stateful(def) {
+            Vec::new()
+        } else {
+            self.hir.effect_members(def).to_vec()
+        };
         if !members.is_empty() {
             let base = types.sigs.base_of(&key.tag).clone();
             for &m in &members {

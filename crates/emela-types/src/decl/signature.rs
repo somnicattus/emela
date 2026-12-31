@@ -1059,14 +1059,16 @@ fn member_signature(
         &item.sig,
         diags,
     );
-    let defs: Vec<DefId> = effect
+    let mut defs: Vec<DefId> = effect
         .map(|e| effect_params(program, e).iter().map(|tp| tp.def).collect())
         .unwrap_or_default();
     // The type arguments of the effects after the `:` read the effect's type parameters as its
     // operations and parameters do (`TyTable::effect_param_kinds`).
-    let kinds = effect
+    let mut kinds = effect
         .map(|e| ty_table.effect_param_kinds(program, e))
         .unwrap_or_default();
+    defs.extend(item.sig.type_params.iter().map(|tp| tp.def));
+    kinds.extend(item.sig.type_params.iter().map(|_| ParamKind::Type));
     let scope = Scope {
         params: &defs,
         kinds: &kinds,

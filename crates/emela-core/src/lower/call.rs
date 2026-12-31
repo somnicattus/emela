@@ -74,6 +74,34 @@ impl<'a> Lowerer<'a> {
             (Target::Op { effect, op, .. }, Some(_)) => Some((*effect, *op)),
             _ => None,
         };
+        // TRIAL: a `dyn handler` member opened by an expression: the rest gives the handler value.
+        if let (
+            Target::Op {
+                handler,
+                effect,
+                op,
+                ..
+            },
+            Some(member),
+        ) = (&target, self.member_callee(callee))
+            && self.is_dyn_member(member)
+        {
+            let (handler, effect, op) = (handler.clone(), *effect, *op);
+            let fails = self.callee_fails(callee);
+            let call = named::in_written_order(&mut self.module, args, |args| Expr::Tuple(args));
+            let Expr::Tuple(args) = call else {
+                return self.unsupported("reordered member arguments", span);
+            };
+            let call = self.open_dyn_expr(member, handler, effect, op, args, fails);
+            return match binding {
+                Some((var, value)) => Expr::Let {
+                    var,
+                    value: Box::new(value),
+                    body: Box::new(call),
+                },
+                None => call,
+            };
+        }
         let call = named::in_written_order(&mut self.module, args, |args| target.apply(args));
         let mut call = self.builtin_direct(call);
         if let Some((effect, index)) = opened {
@@ -150,6 +178,15 @@ impl<'a> Lowerer<'a> {
         // Opening a handler member inside an init (`Files.Open(p)`, `fs.Open(p)`): the
         // operation that opens it (`lower/member.rs`).
         if let Some(member) = self.member_callee(callee) {
+            if hir.defs[member].parent.is_some_and(|e| self.is_stateful(e)) {
+                let Ty::Fn(f) = self.expr_ty(callee).clone() else {
+                    return Err(self.unsupported("handler member", span));
+                };
+                return match self.new_state(&f.params[0]) {
+                    Some(target) => Ok(target),
+                    None => Err(self.unsupported("handler member", span)),
+                };
+            }
             let provider = match &hir.exprs[callee].kind {
                 ExprKind::Field { base, .. } => emela_types::MemberProvider::Cap(*base),
                 _ => match self.expr_ty(callee) {

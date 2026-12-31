@@ -566,6 +566,40 @@ impl Lowerer<'_> {
         }
     }
 
+    /// TRIAL: opens a member without a release as an expression: the rest is the handler value.
+    pub(super) fn open_dyn_expr(
+        &mut self,
+        member: DefId,
+        provider: Expr,
+        effect: EffectId,
+        op: usize,
+        args: Vec<Expr>,
+        fails: bool,
+    ) -> Expr {
+        let rest = *self.module.effects[effect].ops[op]
+            .params
+            .last()
+            .expect("the rest");
+        let takes = match self.module.ty(rest) {
+            Type::Fn(f) => f.params[0],
+            _ => unreachable!("the rest of the with is a function"),
+        };
+        let local = self.module.local("h", takes);
+        let item = DynItem {
+            at: 0,
+            local,
+            opened: Opened::Member {
+                member,
+                provider,
+                effect,
+                op,
+            },
+            args,
+            fails: if fails { WithFails::Yes } else { WithFails::No },
+        };
+        self.open_dyn(item, Expr::Var(local), takes)
+    }
+
     /// Opens a `dyn handler` with `rest`, of type `ret`, as what comes after the item.
     fn open_dyn(&mut self, item: DynItem, rest: Expr, ret: TypeId) -> Expr {
         let takes = self.module.locals[item.local].ty;

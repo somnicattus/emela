@@ -125,6 +125,15 @@ impl BodyInfer<'_> {
                 Ty::Set(SetKind::Caps, v)
             }
             ty @ (Ty::Fn(_) | Ty::Set(..)) => ty.clone(),
+            Ty::Named(id, args) if std::env::var_os("EXP1").is_some() => Ty::Named(
+                *id,
+                args.iter()
+                    .map(|a| match a {
+                        Ty::Set(..) => self.fresh_caps(a),
+                        a => a.clone(),
+                    })
+                    .collect(),
+            ),
             ty => ty.map_children(|child| self.fresh_caps(child)),
         }
     }

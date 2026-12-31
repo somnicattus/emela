@@ -37,6 +37,26 @@ impl Lowerer<'_> {
                 if self.module_names[m] == "Std.State")
     }
 
+    /// TRIAL: whether `def` is the effect or the built-in handler `Stateful`.
+    pub(super) fn is_stateful(&self, def: DefId) -> bool {
+        let data = &self.hir.defs[def];
+        data.name == "Stateful"
+            && matches!(data.module, DefModule::Source(m)
+                if self.module_names[m] == "Std.State")
+    }
+
+    /// TRIAL: `stateful.State(x)`.
+    pub(super) fn new_state(&mut self, content: &emela_types::Ty) -> Option<super::Target> {
+        let kind = emela_resolve::hir::DefKind::Effect;
+        let state = self.bundled_def("Std.State", "State", kind)?;
+        let tag = emela_types::Tag::with_args(state, vec![content.clone()]);
+        let effect = self.effect_id(&self.key_here(&tag));
+        let ty = self.ty(content);
+        let x = self.module.local("x", ty);
+        let value = self.state_handler(effect, vec![Expr::Var(x)])?;
+        Some(super::Target::NewState(Box::new((x, value))))
+    }
+
     /// The handler value of a new state for an item that provides `effect` (`State[S]` or a label
     /// of it), whose initial value is the argument in `args`.
     pub(super) fn state_handler(&mut self, effect: EffectId, args: Vec<Expr>) -> Option<Expr> {

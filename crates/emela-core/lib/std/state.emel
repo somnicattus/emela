@@ -42,3 +42,13 @@ pub fn run[S, A, E, R](initial: S, body: fn() -> A fails E uses { State[S], R })
     (value, st.get())
   }
 }
+
+## The capability to open states whose lifetime is that of the capability.
+@intrinsic
+pub effect Stateful {
+  handler State[S](initial: S): State[S]
+}
+
+## Opens a region for states. Its release does nothing.
+@intrinsic
+pub handler Stateful: Stateful

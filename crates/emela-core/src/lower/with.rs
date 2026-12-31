@@ -82,7 +82,7 @@ impl<'a> Lowerer<'a> {
         if hs
             .iter()
             .any(|(s, _)| {
-                matches!(s, Supplier::Handler(h) if self.is_builtin_handler(*h) && !self.is_state(*h))
+                matches!(s, Supplier::Handler(h) if self.is_builtin_handler(*h) && !self.is_state(*h) && !self.is_stateful(*h))
             })
         {
             let begin = self.scheduler_call("with_begin", Vec::new(), Vec::new());

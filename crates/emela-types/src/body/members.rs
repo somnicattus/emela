@@ -39,6 +39,22 @@ fn provider_with(cap: &CapElem) -> Option<ExprId> {
     }
 }
 
+/// TRIAL: the capability sets and rows in `ty`.
+fn sets_in(ty: &Ty, out: &mut Row) {
+    match ty {
+        Ty::Cap(_, caps) => out.extend(caps),
+        Ty::Set(_, row) => out.extend(row),
+        Ty::Fn(f) => {
+            out.extend(&f.uses);
+            f.params.iter().for_each(|p| sets_in(p, out));
+            sets_in(&f.ret, out);
+        }
+        Ty::Named(_, args) => args.iter().for_each(|a| sets_in(a, out)),
+        Ty::Tuple(elems) => elems.iter().for_each(|a| sets_in(a, out)),
+        _ => {}
+    }
+}
+
 impl BodyInfer<'_> {
     /// The type of a capability operation `log.info` (spec 8.2): the declared operation type with
     /// the effect added to R. Effect type parameters are replaced with the capability value's
@@ -227,11 +243,8 @@ impl BodyInfer<'_> {
             Some(Item::Member(m)) => m.kind,
             _ => MemberKind::Init,
         };
-        if self.in_init.is_none()
-            || self.in_dyn
-            || kind != MemberKind::Init
-            || !self.member_callees.contains(&expr)
-        {
+        // TRIAL: a member can be opened as an expression anywhere.
+        if kind == MemberKind::Static || !self.member_callees.contains(&expr) {
             let through = match base {
                 Some(base) => self.opened_through(base),
                 None => OpenedThrough::Effect,
@@ -282,6 +295,11 @@ impl BodyInfer<'_> {
         base: Option<ExprId>,
         ty: Ty,
     ) -> Ty {
+        // TRIAL: outside an init, the capability opened records its provider and what the
+        // arguments hold.
+        if self.in_init.is_none() || self.in_dyn {
+            return self.opened_in_expr(member, base, ty);
+        }
         if self.init_withs.is_empty() {
             return ty;
         }
@@ -341,6 +359,36 @@ impl BodyInfer<'_> {
         if !opened.is_empty() {
             f.ret = Ty::Cap(tags, opened);
         }
+        Ty::Fn(f)
+    }
+
+    /// TRIAL: the set of a capability opened by an expression: that of its provider, and the sets
+    /// of the parameter types.
+    fn opened_in_expr(&mut self, member: DefId, base: Option<ExprId>, ty: Ty) -> Ty {
+        let Ty::Fn(mut f) = ty else {
+            return ty;
+        };
+        let Ty::Cap(tags, _) = &f.ret else {
+            return Ty::Fn(f);
+        };
+        let tags = tags.clone();
+        let mut set = match base {
+            Some(base) => match self.exprs.get(base).map(|t| self.ctx.shallow_resolve(t)) {
+                Some(t) => match &*t {
+                    Ty::Cap(_, caps) => caps.clone(),
+                    _ => Row::empty(),
+                },
+                None => Row::empty(),
+            },
+            None => match self.program.defs[member].parent {
+                Some(effect) => Row::from_elems([self.anchor_name(&Tag::new(effect))]),
+                None => Row::empty(),
+            },
+        };
+        for p in &f.params {
+            sets_in(p, &mut set);
+        }
+        f.ret = Ty::Cap(tags, set);
         Ty::Fn(f)
     }
 
