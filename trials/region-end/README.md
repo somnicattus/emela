@@ -15,6 +15,16 @@ A trial for [emela-lang/spec#194](https://github.com/emela-lang/spec/pull/194) (
 - Only native is done. JS leaves memory to the host, and compiling these states to WASM is an internal error.
 - It relies on no state leaving its with, so emela-lang/emela#1783 has to be fixed first.
 
+## Types that hold a state of themselves
+
+A type such as `type Node(id: Int, next: use State[Option[Node]])` meets emela-lang/emela#1784, and most programs with it are E4405. Set the environment variable `EXP2=1` when running the compiler to try them:
+
+```sh
+EXP2=1 target/debug/emela run --target native path/to/program.emel
+```
+
+`EXP2=1` turns on an experimental change for that defect. It is not a fix: some programs that are accepted today, with `with a = State(None)` and such a type, become E4405.
+
 ## How to run it
 
 The scripts need bash, a C compiler and Python 3. They were run on Ubuntu.
