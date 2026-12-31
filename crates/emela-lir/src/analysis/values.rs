@@ -773,6 +773,7 @@ fn excluded_wasm_operands(
         // boundary, so their element types may stay by value.
         Value::List { .. }
         | Value::MakeClosure { .. }
+        | Value::HandlerRecord { .. }
         | Value::Coerce(_)
         | Value::Make { .. }
         | Value::Tuple(_) => {}

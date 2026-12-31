@@ -339,7 +339,7 @@ impl Walk<'_> {
                     self.blocked.insert(v);
                 }
             }
-            Value::MakeClosure { captures, .. } => {
+            Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
                 for &v in captures {
                     self.blocked.insert(v);
                 }

@@ -83,6 +83,7 @@ pub(crate) fn emit(
         nullary: FxHashMap::default(),
         closures: FxHashMap::default(),
         static_objs: FxHashMap::default(),
+        tables: FxHashMap::default(),
         inline: inline_functions(m),
         statics: Writer::new(),
         types: Writer::new(),
@@ -283,6 +284,8 @@ enum StaticWord {
     I64(i64),
     F64(u64),
     Ref(StaticRef),
+    /// The functions of a handler's operations (`em_t`).
+    Table(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -316,6 +319,8 @@ struct Emitter<'m> {
     /// Promoted static constant heap objects (constructors, tuples, cons cells with all-constant
     /// fields, `rc == 0`), deduplicated by descriptor and slot contents.
     static_objs: FxHashMap<StaticObjKey, usize>,
+    /// The tables of the functions of handlers' operations.
+    tables: FxHashMap<Vec<FnId>, usize>,
     /// The functions to mark `inline` ([`inline_functions`]).
     inline: FxHashSet<FnId>,
     /// Descriptors, literals and other static data, in order of first use.
@@ -1074,6 +1079,7 @@ impl<'m> Emitter<'m> {
                 // Use the integer union member so NaN / +/-Inf / -0.0 are exact C11 static
                 // constant expressions with identical bit patterns.
                 StaticWord::F64(bits) => format!("{{.l = {}}}", names::int64(*bits as i64)),
+                StaticWord::Table(t) => format!("{{.h = (void *)em_t{t}}}"),
                 StaticWord::Ref(r) => {
                     let p = match r {
                         StaticRef::Null => "NULL".to_owned(),
@@ -2537,6 +2543,30 @@ impl<'m> Emitter<'m> {
         }
     }
 
+    /// The constant table of the functions of a handler's operations.
+    fn table_id(&mut self, functions: &[FnId]) -> usize {
+        if let Some(&n) = self.tables.get(functions) {
+            return n;
+        }
+        let n = self.tables.len();
+        self.tables.insert(functions.to_vec(), n);
+        let words = functions
+            .iter()
+            .map(|&g| format!("(em_fnptr){}", names::placeholder(ix(g))));
+        // An effect without operations has a table too: C has no empty array.
+        let words: Vec<String> = if functions.is_empty() {
+            vec!["NULL".to_owned()]
+        } else {
+            words.collect()
+        };
+        self.statics.decl(
+            "static const em_fnptr",
+            &format!("em_t{n}[{}]", words.len()),
+            Some(&init_list(words)),
+        );
+        n
+    }
+
     fn static_closure_id(&mut self, function: FnId) -> usize {
         match self.closures.get(&function) {
             Some(&n) => n,
@@ -2590,9 +2620,14 @@ impl<'m> Emitter<'m> {
                 let def = &self.core().effects[*effect].ops[*op];
                 let ret = self.ct(def.ret);
                 let h = var(*handler);
-                let closure = slot(&h, op + 1, Repr::Ref);
                 cx.w.block_begin();
-                let e = self.closure_call(&closure, ret, f, args, &a);
+                let e = if self.m.handler_records {
+                    let function = call("em_handler_fn", [h.clone(), op.to_string()]);
+                    self.env_call(&function, &h, ret, f, args, &a)
+                } else {
+                    let closure = slot(&h, op + 1, Repr::Ref);
+                    self.closure_call(&closure, ret, f, args, &a)
+                };
                 Self::assign(cx, dst, &e);
                 cx.w.end();
             }
@@ -2605,6 +2640,20 @@ impl<'m> Emitter<'m> {
     fn closure_call(
         &self,
         closure: &str,
+        ret: CTy,
+        f: &Function,
+        args: &[Operand],
+        a: &[String],
+    ) -> String {
+        let function = call("em_closure_fn", [closure]);
+        self.env_call(&function, closure, ret, f, args, a)
+    }
+
+    /// Calls the C function pointer `function` with the environment `env`, then `args`.
+    fn env_call(
+        &self,
+        function: &str,
+        env: &str,
         ret: CTy,
         f: &Function,
         args: &[Operand],
@@ -2629,10 +2678,10 @@ impl<'m> Emitter<'m> {
             }
             self.cty(ct).to_owned()
         }));
-        let mut call_args = vec![closure.to_owned()];
+        let mut call_args = vec![env.to_owned()];
         call_args.extend(a.iter().cloned());
         format!(
-            "(({} (*)({}))em_closure_fn({closure}))({})",
+            "(({} (*)({})){function})({})",
             self.cty(ret),
             params.join(", "),
             call_args.join(", ")

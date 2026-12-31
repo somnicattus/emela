@@ -464,7 +464,7 @@ impl Walk<'_> {
             Value::Closure(closure) => {
                 self.escaping.extend(closure.captures.iter().copied());
             }
-            Value::MakeClosure { captures, .. } => {
+            Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
                 self.escaping.extend(captures.iter().copied());
             }
             // The base of an extension is read; the bindings are stored in the new table.

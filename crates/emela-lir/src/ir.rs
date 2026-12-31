@@ -39,6 +39,9 @@ pub struct Module {
     /// Backends show a failure that reaches the entry with it (`error: NotFound(id: 1)`,
     /// `error: Retry`, `[dyn.error]`); which enum arrives is only known at run time.
     pub error_shows: Vec<(EnumId, FnId)>,
+    /// Whether handlers become [`Value::HandlerRecord`]s
+    /// ([`handler_records`](crate::opt::handler_records)); set by the C backend before the Heap IR.
+    pub handler_records: bool,
 }
 
 /// The stage of a LIR module. The Flow IR and the Heap IR share the data types; each pass of the
@@ -77,6 +80,7 @@ impl Module {
             functions: Arena::new(),
             stage: Stage::Flow,
             error_shows: Vec::new(),
+            handler_records: false,
         }
     }
 
@@ -632,6 +636,16 @@ pub enum Value {
         effect: EffectId,
         ops: Vec<VarId>,
     },
+    /// Heap IR of the C backend, from [`handler_records`](crate::opt::handler_records): a handler
+    /// that holds the captures of its operations itself. `functions` are the lifted functions of
+    /// the operations, in declaration order; `call_op` calls one with the handler as the
+    /// environment, whose `env` lists the types of `captures` (or nothing, if it reads none).
+    HandlerRecord {
+        name: String,
+        effect: EffectId,
+        functions: Vec<FnId>,
+        captures: Vec<VarId>,
+    },
     /// A concurrency operation (spec chapter 11), done by the runtime. Arguments are as for
     /// `emela_core::Expr::Fiber`, with [`Const::Unit`] for one without representation. `on_fail`
     /// is present exactly when the operation may fail (`FiberOp::fails`).
@@ -709,7 +723,9 @@ impl Value {
                 ops(tail.as_slice(), &mut f);
             }
             Value::Closure(c) => c.captures.iter().for_each(|&v| f(v)),
-            Value::MakeClosure { captures, .. } => captures.iter().for_each(|&v| f(v)),
+            Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
+                captures.iter().for_each(|&v| f(v));
+            }
             Value::EnvGet { env, .. } => f(*env),
             Value::EvExtend { base, bindings } => {
                 base.iter().for_each(|&v| f(v));
@@ -763,7 +779,9 @@ impl Value {
                 }
             }
             Value::Closure(c) => c.captures.iter_mut().for_each(&mut f),
-            Value::MakeClosure { captures, .. } => captures.iter_mut().for_each(&mut f),
+            Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
+                captures.iter_mut().for_each(&mut f);
+            }
             Value::EnvGet { env, .. } => f(env),
             Value::EvExtend { base, bindings } => {
                 base.iter_mut().for_each(&mut f);

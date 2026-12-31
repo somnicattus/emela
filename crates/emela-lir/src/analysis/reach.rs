@@ -258,6 +258,13 @@ impl Walk<'_> {
                     None => self.reach_fn(function),
                 }
             }
+            Value::HandlerRecord {
+                effect, functions, ..
+            } => {
+                for (op, &function) in functions.iter().enumerate() {
+                    self.defer_or_reach_fn(function, &[(*effect, op)]);
+                }
+            }
             Value::FnRef(callee) => {
                 let callee = *callee;
                 match dst.and_then(|dst| self.handler_op(fid, dst)) {
@@ -632,6 +639,7 @@ fn remap_value(value: &mut Value, remap: &impl Fn(&mut FnId)) {
     match value {
         Value::FnRef(id) => remap(id),
         Value::MakeClosure { function, .. } => remap(function),
+        Value::HandlerRecord { functions, .. } => functions.iter_mut().for_each(remap),
         Value::Call {
             callee: Callee::Direct(id),
             ..

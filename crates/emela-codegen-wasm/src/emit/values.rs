@@ -407,7 +407,7 @@ fn mixed_excluded(
                         mark_mixed(a);
                     }
                 }
-                Value::Handler { ops, .. } => {
+                Value::HandlerRecord { captures: ops, .. } | Value::Handler { ops, .. } => {
                     for &v in ops {
                         mixed.insert(f.vars[v].ty);
                     }

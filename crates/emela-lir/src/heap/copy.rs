@@ -307,6 +307,17 @@ impl<'a> Copier<'a> {
                     .map(|&(e, h)| (e, self.var(out, h)))
                     .collect(),
             },
+            Value::HandlerRecord {
+                name,
+                effect,
+                functions,
+                captures,
+            } => Value::HandlerRecord {
+                name: name.clone(),
+                effect: *effect,
+                functions: functions.clone(),
+                captures: self.vars_of(out, captures),
+            },
             Value::Handler { name, effect, ops } => Value::Handler {
                 name: name.clone(),
                 effect: *effect,

@@ -1201,6 +1201,42 @@ impl Checker<'_> {
                 }
                 Expect::Exactly(Repr::Ref)
             }
+            Value::HandlerRecord {
+                effect,
+                functions,
+                captures,
+                ..
+            } => {
+                self.stage_at_least(Stage::ClosuresConverted, "a handler record");
+                for &c in captures {
+                    self.use_var(c);
+                }
+                let count = self.core.effects[*effect].ops.len();
+                if functions.len() != count {
+                    self.error(
+                        ErrorKind::Arity,
+                        format!(
+                            "handler: expected {count} operations, found {}",
+                            functions.len()
+                        ),
+                    );
+                }
+                for &g in functions {
+                    let target = &self.m.functions[g];
+                    let types = captures.iter().map(|&c| self.f.vars[c].ty);
+                    let reads = target.env.as_ref();
+                    if !reads.is_some_and(|e| e.is_empty() || e.iter().copied().eq(types)) {
+                        self.error(
+                            ErrorKind::BadEnvironment,
+                            format!(
+                                "handler operation {}: the captures differ from the environment",
+                                target.name
+                            ),
+                        );
+                    }
+                }
+                Expect::Exactly(Repr::Ref)
+            }
             Value::Handler { effect, ops, .. } => {
                 for &op in ops {
                     let r = self.use_var(op);

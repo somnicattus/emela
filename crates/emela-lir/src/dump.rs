@@ -490,6 +490,22 @@ impl Printer<'_> {
                     None => format!("ev_extend([{}])", bindings.join(", ")),
                 }
             }
+            Value::HandlerRecord {
+                name,
+                functions,
+                captures,
+                ..
+            } => {
+                let functions: Vec<&str> = functions
+                    .iter()
+                    .map(|&g| self.m.functions[g].name.as_str())
+                    .collect();
+                format!(
+                    "handler_record {name}({})[{}]",
+                    functions.join(", "),
+                    self.vars(captures)
+                )
+            }
             Value::Handler { name, effect, ops } => {
                 let def = &self.m.core.effects[*effect];
                 let ops: Vec<String> = ops

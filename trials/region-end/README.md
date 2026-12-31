@@ -8,6 +8,8 @@ A trial for [emela-lang/spec#194](https://github.com/emela-lang/spec/pull/194) (
 - The second commit keeps the cells of these states in a list that belongs to the with. A cell takes itself out of the list when it is freed. When the with ends (also with a failure or a defect), the cells that are left are emptied, which breaks the cycles.
 - A cell whose content can reach neither a function nor a capability cannot be in a cycle, and is not put in the list.
 
+- The last commit makes a handler one object on native, for every handler and not only for these states. A handler used to hold one closure for each operation, and each closure held what the operation captures: a state was a cell, three closures and a handler. Now a handler holds the captures and a constant table of functions, and is the environment of its operations: a state is a cell and a handler.
+
 ## What it does not do
 
 - Cycles stay in memory until their with ends, so they accumulate in a with that stays open.
@@ -38,4 +40,6 @@ bash trials/region-end/run.sh "$PWD/target/debug/emela" "$PWD/trials/region-end"
 
 `perf.sh` compares times and peak memory with a compiler built from the first commit.
 
-The `e*` programs make cycles, except `e3_release_early` and `e7_self_overwrite`, which leave nothing. The `p*` programs are for `perf.sh`. `p8_plain_state` uses only `with st = State(...)`: the C emitted for it does not change, and neither does its time.
+`perf-objects.sh` compares the two ways of holding a handler with one compiler: `EMELA_TRIAL_HANDLER=closures` keeps the closures. Set it for `perf.sh` too, to measure the list alone. `EMELA_TRIAL_HANDLER=callers` sends every operation through the path for an operation that is not a closure made for the handler alone; no program here takes that path by itself.
+
+The `e*` programs make cycles, except `e3_release_early` and `e7_self_overwrite`, which leave nothing. The `p*` programs are for `perf.sh`. `p8_plain_state` uses only `with st = State(...)`: the C emitted for it does not change, and neither does its time. `p9_open_handlers` and `p10_call_handlers` use only ordinary handlers, opened to a depth that is known at run time, so that the handlers are not optimised away.

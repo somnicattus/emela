@@ -51,6 +51,9 @@ pub fn to_heap_with_options(m: &mut Module, optimize: bool, options: opt::Option
     } else {
         opt::run_mid(m, false)
     });
+    if m.handler_records {
+        opt::handler_records::run(m);
+    }
     explicit_defects(m);
     state_machines(m);
     if optimize && options.rules.borrow {

@@ -163,6 +163,7 @@ pub fn from_core(mut core: emela_core::Module) -> Result<Module, Vec<FromCoreErr
         functions: sh.functions,
         stage: crate::ir::Stage::Flow,
         error_shows,
+        handler_records: false,
     })
 }
 

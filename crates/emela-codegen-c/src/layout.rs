@@ -773,6 +773,25 @@ fn initial_needs_boxing(
                     }
                     out.insert(target.ret);
                 }
+                Value::HandlerRecord {
+                    functions,
+                    captures,
+                    ..
+                } => {
+                    if let Some(d) = dst {
+                        out.insert(f.vars[*d].ty);
+                    }
+                    for &c in captures {
+                        out.insert(f.vars[c].ty);
+                    }
+                    for &g in functions {
+                        let target = &m.functions[g];
+                        for &p in &target.params {
+                            out.insert(target.vars[p].ty);
+                        }
+                        out.insert(target.ret);
+                    }
+                }
                 Value::EnvGet { env, .. } => {
                     if let Some(d) = dst {
                         out.insert(f.vars[*d].ty);

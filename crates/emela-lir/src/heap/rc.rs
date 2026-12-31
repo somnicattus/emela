@@ -319,7 +319,7 @@ pub(crate) fn value_uses(m: &Module, f: &Function, v: &Value, use_: &mut dyn FnM
         | Value::IsError { error: x, .. }
         | Value::Coerce(x) => one(*x, Mode::Borrow, use_),
         Value::Closure(c) => c.captures.iter().for_each(|&x| one(x, Mode::Consume, use_)),
-        Value::MakeClosure { captures, .. } => {
+        Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
             captures.iter().for_each(|&x| one(x, Mode::Consume, use_))
         }
         Value::EvExtend { base, bindings } => {

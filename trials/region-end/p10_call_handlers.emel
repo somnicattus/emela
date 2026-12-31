@@ -1,0 +1,62 @@
+import Std.Random.{Random, SystemRandom}
+
+effect Counter {
+  fn next(n: Int) -> Int
+  fn peek() -> Int
+}
+
+handler From(start: Int, step: Int): Counter {
+  init(start: Int, step: Int) { Self(start: start, step: step) }
+
+  fn next(n) { (n * self.step + self.start) % 1000003 }
+  fn peek() { self.start }
+}
+
+handler Around(extra: Int): Counter {
+  init(extra: Int) { Self(extra: extra) }
+
+  fn next(n) {
+    c <- Counter
+    c.next(n) + self.extra
+  }
+
+  fn peek() {
+    c <- Counter
+    c.peek()
+  }
+}
+
+fn walk(n: Int, acc: Int) -> Int uses Counter {
+  if n <= 0 {
+    c <- Counter
+    acc + c.peek()
+  } else {
+    c <- Counter
+    walk(n - 1, c.next(acc))
+  }
+}
+
+fn nest(depth: Int, calls: Int, acc: Int) -> Int uses Counter {
+  if depth <= 0 {
+    walk(calls, acc)
+  } else {
+    with Around(extra: depth) {
+      nest(depth - 1, calls, acc)
+    }
+  }
+}
+
+fn main() {
+  with SystemRandom, From(start: 1, step: 3) {
+    r <- Random
+    seed = r.int() % 2 + 4
+    total = loop go(i: 0, acc: 0) {
+      if i < 5 {
+        go(i + 1, nest(seed - 2, 6000000, acc) % 1000003)
+      } else {
+        acc
+      }
+    }
+    _ = dbg(total < 1000003)
+  }
+}

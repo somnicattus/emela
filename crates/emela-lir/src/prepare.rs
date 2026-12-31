@@ -247,6 +247,7 @@ pub fn prepare_with_check<E: Into<Error>>(
     if !errors.is_empty() {
         return Err(errors);
     }
+    lir.handler_records = crate::opt::handler_records::enabled();
     crate::to_heap_with_options(&mut lir, options.optimize, options.lir_options);
     if cfg!(debug_assertions)
         && let Err(errors) = crate::verify(&lir)

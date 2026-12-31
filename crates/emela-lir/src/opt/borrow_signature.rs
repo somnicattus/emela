@@ -1445,6 +1445,7 @@ fn functions_taken_as_values(m: &Module) -> FxHashSet<FnId> {
                 Value::MakeClosure { function, .. } => {
                     taken.insert(*function);
                 }
+                Value::HandlerRecord { functions, .. } => taken.extend(functions.iter().copied()),
                 _ => {}
             }
         }

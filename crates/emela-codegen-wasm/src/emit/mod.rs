@@ -1730,6 +1730,9 @@ impl<'m> Builder<'m> {
                     ins.i32_store(mem(off + 8, 4));
                 }
             }
+            Value::HandlerRecord { .. } => {
+                self.internal("a handler record, which only the C backend makes");
+            }
             Value::Handler { name, ops, .. } => {
                 let mut refs = vec![false, true];
                 refs.extend(std::iter::repeat_n(true, ops.len()));

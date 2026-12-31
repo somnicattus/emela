@@ -106,6 +106,7 @@ mod enum_sra;
 pub(crate) mod escape;
 mod field_reads;
 pub mod frame_prune;
+pub mod handler_records;
 mod lvn;
 mod rc;
 pub mod reuse;

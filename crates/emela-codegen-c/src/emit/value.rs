@@ -417,6 +417,33 @@ impl Emitter<'_> {
                     ));
                 }
             }
+            Value::HandlerRecord {
+                name,
+                functions,
+                captures,
+                ..
+            } => {
+                let table = self.table_id(functions);
+                let args: Vec<Operand> = captures.iter().map(|&c| Operand::Var(c)).collect();
+                let mut refs = vec![false];
+                refs.extend(Self::refs_of(f, &args));
+                let desc = self.desc(DescKey {
+                    tag: 0,
+                    enum_id: -1,
+                    name: name.clone(),
+                    show: None,
+                    refs,
+                    value_size: 0,
+                });
+                if captures.is_empty() {
+                    let slots = vec![StaticWord::Table(table)];
+                    let n = self.static_obj(StaticDesc::User(desc), slots);
+                    Self::assign(cx, dst, &format!("((em_ref)&em_o{n})"));
+                    return;
+                }
+                let first = format!("(em_word){{.h = (void *)em_t{table}}}");
+                self.alloc(cx, dst, desc, None, Some(first), &args);
+            }
             Value::Handler { name, ops, .. } => {
                 let mut refs = vec![false];
                 refs.extend(std::iter::repeat_n(true, ops.len()));

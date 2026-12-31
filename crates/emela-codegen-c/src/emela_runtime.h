@@ -31,7 +31,8 @@
  * of records or tuples held by value takes `value_size` bytes of the slots instead of one. Records
  * and tuples themselves are held by value by the program, and boxed (a heap object whose slots are
  * the bytes of the value) only where a reference is needed.
- * Closures are `{function pointer, captures...}`. Handlers are `{0, operations...}`.
+ * Closures are `{function pointer, captures...}`. Handlers are `{table of the
+ * operations' functions, captures...}`, and are the environment of their operations.
  *
  * Single-threaded (only the completions of `emela.h` may come from other threads, through a locked
  * inbox): no atomics. Defects and failures are passed back through the pending slots
@@ -374,6 +375,10 @@ static inline int32_t em_is_error(em_ref o, int32_t enum_id) {
 }
 
 static inline em_fnptr em_closure_fn(em_ref c) { return c->slots[0].fn; }
+
+static inline em_fnptr em_handler_fn(em_ref h, size_t op) {
+  return ((const em_fnptr *)h->slots[0].h)[op];
+}
 
 extern const em_desc em_desc_string;
 extern const em_desc em_desc_cons_val;

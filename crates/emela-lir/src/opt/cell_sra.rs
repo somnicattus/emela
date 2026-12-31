@@ -1199,7 +1199,7 @@ fn subst_value(
                 *x = subst_var_materialize(f, *x, subst, prefix);
             }
         }
-        Value::MakeClosure { captures, .. } => {
+        Value::MakeClosure { captures, .. } | Value::HandlerRecord { captures, .. } => {
             for x in captures {
                 *x = subst_var_materialize(f, *x, subst, prefix);
             }
