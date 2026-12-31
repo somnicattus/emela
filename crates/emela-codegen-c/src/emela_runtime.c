@@ -321,7 +321,6 @@ void em_free(em_ref o) {
       }
       case EM_KIND_RUNTIME:
         if (d->fin != NULL) d->fin(x);
-        if (d->refs[0]) EM_RELEASE_CHILD(x->slots[0].p);
         break;
       case EM_KIND_ARRAY:
         if (d->refs[0]) {
@@ -367,9 +366,34 @@ const em_desc em_desc_box_val = {EM_KIND_FIELDS, 1, 0, -1, "box", NULL, em_refs_
 const em_desc em_desc_box_ref = {EM_KIND_FIELDS, 1, 0, -1, "box", NULL, em_refs_one};
 const em_desc em_desc_cell_val = {EM_KIND_FIELDS, 1, 0, -1, "cell", NULL, em_refs_none};
 const em_desc em_desc_cell_ref = {EM_KIND_FIELDS, 1, 0, -1, "cell", NULL, em_refs_one};
-static const uint8_t em_refs_region[3] = {1, 0, 0};
+static const uint8_t em_refs_region[3] = {0, 0, 0};
+
+/* TRIAL: takes the cell out of its list and releases its content. `em_free` calls it and is left as
+ * it was, because a change to it slows down programs that make no such cell. The content can hold
+ * the next cell, and so on, so a call inside another one only queues what it has to free: the
+ * depth of the calls does not grow with the length of the chain. */
+static void em_region_cell_fin(em_ref c) {
+  static em_ref queue = NULL;
+  static bool running = false;
+  em_region_unlink(c);
+  em_ref content = c->slots[0].p;
+  if (content == NULL || content->hdr.u.h.rc == 0 || --content->hdr.u.h.rc != 0) return;
+  if (running) {
+    content->hdr.u.next = queue;
+    queue = content;
+    return;
+  }
+  running = true;
+  em_free(content);
+  while (queue != NULL) {
+    em_ref next = queue;
+    queue = next->hdr.u.next;
+    em_free(next);
+  }
+  running = false;
+}
 const em_desc em_desc_region_cell = {EM_KIND_RUNTIME, 3, 0, -1, "cell", NULL, em_refs_region,
-                                     0, em_region_unlink};
+                                     0, em_region_cell_fin};
 
 /* TRIAL: empties the cells that are left when the with ends. Only cells in a cycle, and what they
  * reach, are left. Emptying one can free others, which leave the list, so it takes the first one

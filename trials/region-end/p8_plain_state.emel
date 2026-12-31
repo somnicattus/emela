@@ -1,0 +1,23 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    seed = r.int() % 2 + 1
+    total = loop go(i: 0, acc: 0) {
+      if i < 9000000 {
+        n = with f = State(|| i + seed), k = State(i) {
+          more = f.get()()
+          k.update(|x| x + more)
+          f.set(|| seed)
+          k.get() + f.get()()
+        }
+        go(i + 1, (acc + n % 1000) % 1000003)
+      } else {
+        acc
+      }
+    }
+    _ = dbg(total < 1000003)
+  }
+}

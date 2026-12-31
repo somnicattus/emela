@@ -28,4 +28,4 @@ bash trials/region-end/run.sh "$PWD/target/debug/emela" "$PWD/trials/region-end"
 
 `perf.sh` compares times and peak memory with a compiler built from the first commit.
 
-The `e*` programs make cycles, except `e3_release_early` and `e7_self_overwrite`, which leave nothing. The `p*` programs are for `perf.sh`.
+The `e*` programs make cycles, except `e3_release_early` and `e7_self_overwrite`, which leave nothing. The `p*` programs are for `perf.sh`. `p8_plain_state` uses only `with st = State(...)`: the C emitted for it does not change, and neither does its time.
