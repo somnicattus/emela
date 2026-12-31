@@ -1,0 +1,20 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    seed = r.int() % 2
+    with state = Stateful() {
+      total = loop go(i: 0, acc: 0) {
+        if i < 10000 {
+          cells = List.map(List.range(0, 1000), |k| state.State(|| k + seed))
+          go(i + 1, (acc + List.fold(cells, 0, |a, c| a + c.get()())) % 1000003)
+        } else {
+          acc
+        }
+      }
+      _ = dbg(total < 1000003)
+    }
+  }
+}

@@ -1,0 +1,21 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    seed = r.int() % 2 + 1
+    with state = Stateful() {
+      first = state.State(|| 0)
+      last = state.State(|| first.get()())
+      List.each(List.range(0, 300000), |i| {
+        before = last.get()
+        c = state.State(before)
+        last.set(|| if i + seed < 0 { c.get()() } else { i })
+      })
+      first.set(last.get())
+      _ = dbg(first.get()())
+    }
+    _ = dbg("done")
+  }
+}

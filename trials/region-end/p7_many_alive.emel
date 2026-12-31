@@ -1,0 +1,14 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    seed = r.int() % 2
+    with state = Stateful() {
+      cells = List.map(List.range(0, 500000), |k| state.State(|| k % 10 + seed))
+      _ = dbg(List.fold(cells, 0, |a, c| a + c.get()()) > 0)
+      _ = dbg(List.fold(cells, 0, |a, c| a + c.get()()) > 0)
+    }
+  }
+}

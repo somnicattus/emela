@@ -1116,6 +1116,9 @@ impl<'m> Builder<'m> {
                 ins.f64_convert_i32_s();
                 self.assign(cx, ins, dst, Repr::F64);
             }
+            RegionNew | RegionCell | RegionEnd => {
+                self.internal("TRIAL: a region");
+            }
             CellNew => {
                 let Some(d) = dst else { return };
                 let content = args

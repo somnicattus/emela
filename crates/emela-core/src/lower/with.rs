@@ -468,6 +468,20 @@ impl<'a> Lowerer<'a> {
                     continue;
                 }
                 let shown = self.item_shown(items, &info.binds[i]);
+                let mut args = args;
+                if self.is_stateful(h) {
+                    let ty = self.module.cell(TypeId::UNIT);
+                    let region = self.module.local("region", ty);
+                    let builtin = |op, args| Expr::Builtin {
+                        op,
+                        ty_args: Vec::new(),
+                        args,
+                    };
+                    let end = builtin(crate::Builtin::RegionEnd, vec![Expr::Var(region)]);
+                    let new = builtin(crate::Builtin::RegionNew, Vec::new());
+                    binds.push(WithBind::cleanup(region, new, "Stateful", end));
+                    args = vec![Expr::Var(region)];
+                }
                 let Some(value) = self.builtin_handler(h, own_id, args, &shown) else {
                     return self.unsupported("this built-in handler", span);
                 };

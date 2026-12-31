@@ -1,0 +1,41 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+error Stop
+
+fn rings(n: Int) -> Int fails Stop uses Random {
+  r <- Random
+  with state = Stateful() {
+    c = state.State(None)
+    k = state.State(r.int())
+    c.set(Some(|| {
+      _ = c.get()
+      k.get()
+    }))
+    if n % 2 == 0 {
+      fail Stop
+    }
+    c.get() match {
+      Some(f) -> f()
+      None -> 0
+    }
+  }
+}
+
+fn quiet(n: Int) -> Int uses Random {
+  {
+    _ = rings(n)
+    0
+  } escape {
+    Stop -> 1
+  }
+}
+
+fn main() {
+  with SystemRandom {
+    stopped = List.fold(List.range(0, 1000), 0, |acc, i| {
+      acc + quiet(i)
+    })
+    _ = dbg(stopped)
+  }
+}

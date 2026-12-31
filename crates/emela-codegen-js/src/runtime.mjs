@@ -811,6 +811,14 @@ export function $cellNew(value) {
   return { value };
 }
 
+export function $regionNew() {}
+
+export function $regionCell(region, value) {
+  return { value };
+}
+
+export function $regionEnd(region) {}
+
 export function $cellGet(cell) {
   return cell.value;
 }

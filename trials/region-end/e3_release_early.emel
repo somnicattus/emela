@@ -1,0 +1,23 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    with state = Stateful() {
+      List.each(List.range(0, 1000000), |i| {
+        n = state.State(r.int())
+        c = state.State(None)
+        c.set(Some(|| n.update(|x| x + 1)))
+        c.get() match {
+          Some(f) -> f()
+          None -> ()
+        }
+        if n.get() == 7 {
+          _ = dbg(i)
+        }
+      })
+    }
+    _ = dbg("done")
+  }
+}

@@ -46,20 +46,34 @@ impl Lowerer<'_> {
     }
 
     /// TRIAL: `stateful.State(x)`.
-    pub(super) fn new_state(&mut self, content: &emela_types::Ty) -> Option<super::Target> {
+    pub(super) fn new_state(
+        &mut self,
+        region: Expr,
+        content: &emela_types::Ty,
+    ) -> Option<super::Target> {
         let kind = emela_resolve::hir::DefKind::Effect;
         let state = self.bundled_def("Std.State", "State", kind)?;
         let tag = emela_types::Tag::with_args(state, vec![content.clone()]);
         let effect = self.effect_id(&self.key_here(&tag));
         let ty = self.ty(content);
         let x = self.module.local("x", ty);
-        let value = self.state_handler(effect, vec![Expr::Var(x)])?;
+        let value = self.state_handler_in(effect, vec![Expr::Var(x)], Some(region))?;
         Some(super::Target::NewState(Box::new((x, value))))
     }
 
     /// The handler value of a new state for an item that provides `effect` (`State[S]` or a label
     /// of it), whose initial value is the argument in `args`.
     pub(super) fn state_handler(&mut self, effect: EffectId, args: Vec<Expr>) -> Option<Expr> {
+        self.state_handler_in(effect, args, None)
+    }
+
+    /// TRIAL: [`Self::state_handler`] whose cell is in the list of `region`.
+    fn state_handler_in(
+        &mut self,
+        effect: EffectId,
+        args: Vec<Expr>,
+        region: Option<Expr>,
+    ) -> Option<Expr> {
         let [initial]: [Expr; 1] = args.try_into().ok()?;
         // On the right of `by`, `effect` is the label (`Hits by State(0)`, `[effect.label]`).
         let effect = self.module.handler_effect(effect);
@@ -95,9 +109,13 @@ impl Lowerer<'_> {
         Some(Expr::Let {
             var: cell,
             value: Box::new(Expr::Builtin {
-                op: Builtin::CellNew,
+                op: if region.is_some() {
+                    Builtin::RegionCell
+                } else {
+                    Builtin::CellNew
+                },
                 ty_args: vec![state],
-                args: vec![initial],
+                args: region.into_iter().chain([initial]).collect(),
             }),
             body: Box::new(Expr::Handler {
                 name: "State".to_owned(),

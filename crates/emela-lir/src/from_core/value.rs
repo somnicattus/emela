@@ -337,12 +337,26 @@ impl<'s> Lower<'s> {
             Builtin::ShowNested => {
                 unreachable!("monomorphization replaces Rootstock.Repr.show_nested")
             }
-            Builtin::CellNew | Builtin::CellGet | Builtin::CellSet => {
+            Builtin::RegionNew => {
+                let ty = self.intern(Type::Cell(TypeId::UNIT));
+                self.emit(
+                    ty,
+                    Value::Builtin {
+                        op,
+                        args: Vec::new(),
+                    },
+                )
+            }
+            Builtin::RegionEnd => {
+                let args = self.slots(args)?;
+                self.emit(TypeId::UNIT, Value::Builtin { op, args })
+            }
+            Builtin::CellNew | Builtin::CellGet | Builtin::CellSet | Builtin::RegionCell => {
                 // A cell is a container: its `()` contents keep a slot.
                 let args = self.slots(args)?;
                 let content = ty_args[0];
                 let ty = match op {
-                    Builtin::CellNew => self.intern(Type::Cell(content)),
+                    Builtin::CellNew | Builtin::RegionCell => self.intern(Type::Cell(content)),
                     Builtin::CellGet => content,
                     _ => TypeId::UNIT,
                 };

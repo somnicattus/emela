@@ -1,0 +1,21 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    with state = Stateful() {
+      sum = List.fold(List.range(0, 1000), 0, |acc, i| {
+        k = state.State(r.int() % 10 * 0 + i)
+        c = state.State(|| 0)
+        c.set(|| {
+          c.set(|| 1)
+          k.get() + c.get()()
+        })
+        f = c.get()
+        acc + f()
+      })
+      _ = dbg(sum)
+    }
+  }
+}

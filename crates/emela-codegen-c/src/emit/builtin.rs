@@ -501,6 +501,46 @@ impl Emitter<'_> {
             Builtin::FloatCeil => named("em_float_ceil"),
             Builtin::FloatRound => named("em_float_round"),
             Builtin::FloatTruncate => named("em_float_truncate"),
+            Builtin::RegionNew => {
+                if let Some(d) = dst {
+                    cx.w.assign(&var(d), "em_region_new()");
+                }
+                return;
+            }
+            Builtin::RegionEnd => {
+                cx.w.stmt(&call("em_region_end", [a[0].clone()]));
+                return;
+            }
+            Builtin::RegionCell => {
+                let Some(d) = dst else { return };
+                let is_ref = Self::operand_repr(f, &args[1]) == Repr::Ref;
+                let Type::Cell(content) = self.m.core.ty(f.vars[d].ty).clone() else {
+                    return;
+                };
+                // TRIAL: `off` links no cell, `refs` every cell that holds a reference, and the
+                // default those whose content can reach a State.
+                let linked = match std::env::var("EMELA_TRIAL_REGION").as_deref() {
+                    Ok("off") => false,
+                    Ok("refs") => is_ref,
+                    _ => is_ref && may_reach_a_cell(&self.m.core, content, &mut Vec::new()),
+                };
+                let w = self.word(f, &args[1]);
+                if linked {
+                    cx.w.assign(
+                        &var(d),
+                        &call("em_region_cell", [a[0].as_str(), w.as_str()]),
+                    );
+                } else {
+                    let desc = if is_ref {
+                        "&em_desc_cell_ref"
+                    } else {
+                        "&em_desc_cell_val"
+                    };
+                    cx.w.assign(&var(d), &call("em_alloc", [desc, "1"]));
+                    set_slot(&mut cx.w, &var(d), "0", &w);
+                }
+                return;
+            }
             Builtin::CellNew => {
                 let Some(d) = dst else { return };
                 let content = args
@@ -615,4 +655,37 @@ impl Emitter<'_> {
 /// Whether the shift amount (the second argument) is a constant from 0 to below `width`.
 fn const_amount(args: &[Operand], width: i32) -> bool {
     matches!(args.get(1), Some(Operand::Const(Const::Int(by))) if (0..width).contains(by))
+}
+
+/// TRIAL: whether a value of `ty` can hold a reference to a cell: a function or a capability can
+/// capture one.
+fn may_reach_a_cell(core: &emela_core::Module, ty: TypeId, seen: &mut Vec<TypeId>) -> bool {
+    if seen.contains(&ty) {
+        return false;
+    }
+    seen.push(ty);
+    match core.ty(ty).clone() {
+        Type::Int
+        | Type::Int64
+        | Type::UInt8
+        | Type::UInt
+        | Type::UInt64
+        | Type::Float
+        | Type::Bool
+        | Type::String
+        | Type::Bytes
+        | Type::Unit
+        | Type::Never => false,
+        Type::Array(t) | Type::List(t) => may_reach_a_cell(core, t, seen),
+        Type::Tuple(ts) => ts.into_iter().any(|t| may_reach_a_cell(core, t, seen)),
+        Type::Enum(id, args) => {
+            args.into_iter().any(|t| may_reach_a_cell(core, t, seen))
+                || core.enums[id].variants.iter().any(|v| {
+                    v.tys.iter().any(|&t| {
+                        !matches!(core.ty(t), Type::Param(_)) && may_reach_a_cell(core, t, seen)
+                    })
+                })
+        }
+        _ => true,
+    }
 }

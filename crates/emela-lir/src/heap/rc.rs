@@ -249,7 +249,7 @@ pub(crate) fn value_uses(m: &Module, f: &Function, v: &Value, use_: &mut dyn FnM
             args,
         } => each(args, Mode::Consume, use_),
         Value::Builtin {
-            op: Builtin::CellSet,
+            op: Builtin::CellSet | Builtin::RegionCell,
             args,
         } => {
             each(&args[..1], Mode::Borrow, use_);

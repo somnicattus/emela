@@ -1,0 +1,29 @@
+import Std.Clock.{Clock, SystemClock}
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+import Std.Task.{Tasks}
+
+fn main() {
+  with SystemRandom, SystemClock {
+    r <- Random
+    clock <- Clock
+    with state = Stateful(), tasks = Tasks() {
+      List.each(List.range(0, 200), |i| {
+        c = state.State(None)
+        k = state.State(r.int())
+        c.set(Some(|| {
+          _ = c.get()
+          k.get()
+        }))
+        _ = tasks.start(|| {
+          clock.sleep(1)
+          c.get() match {
+            Some(f) -> k.set(f() - f() + i)
+            None -> panic("emptied too early")
+          }
+        })
+      })
+    }
+    _ = dbg("done")
+  }
+}

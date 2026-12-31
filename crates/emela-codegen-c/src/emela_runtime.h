@@ -382,6 +382,53 @@ extern const em_desc em_desc_box_val;
 extern const em_desc em_desc_box_ref;
 extern const em_desc em_desc_cell_val;
 extern const em_desc em_desc_cell_ref;
+extern const em_desc em_desc_region_cell;
+
+/* TRIAL: the cells that `new` makes for a with. A cell is an EM_KIND_RUNTIME object: slot 0 the
+ * content (a reference or NULL), slots 1 and 2 the cells before and after it, which it does not
+ * own. The region is an object of the same shape without content, so the list is a ring and taking
+ * a cell out needs no test. */
+static inline em_ref em_region_alloc(void) {
+#if !defined(EM_ASAN) && !defined(EMELA_ALLOC_STATS)
+  em_ref o = em_bins[3];
+  if (EM_LIKELY(o != NULL)) {
+    em_bins[3] = o->hdr.u.next;
+    o->hdr.u.h.rc = 1;
+    o->hdr.u.h.aux = 0;
+    o->hdr.desc = &em_desc_region_cell;
+    em_live++;
+    return o;
+  }
+#endif
+  return em_alloc_slow(&em_desc_region_cell, 3);
+}
+static inline em_ref em_region_new(void) {
+  em_ref r = em_region_alloc();
+  r->slots[0].p = NULL;
+  r->slots[1].p = r;
+  r->slots[2].p = r;
+  return r;
+}
+static inline em_ref em_region_cell(em_ref region, em_word content) {
+  em_ref c = em_region_alloc();
+  em_ref first = region->slots[2].p;
+  c->slots[0] = content;
+  c->slots[1].p = region;
+  c->slots[2].p = first;
+  first->slots[1].p = c;
+  region->slots[2].p = c;
+  return c;
+}
+/* Takes `c` out of its list, and leaves it in a list of its own. */
+static inline void em_region_unlink(em_ref c) {
+  em_ref prev = c->slots[1].p;
+  em_ref next = c->slots[2].p;
+  prev->slots[2].p = next;
+  next->slots[1].p = prev;
+  c->slots[1].p = c;
+  c->slots[2].p = c;
+}
+void em_region_end(em_ref region);
 
 static inline em_ref em_cons_in(em_ref cell, em_word head, bool ref, em_ref tail) {
   em_ref c = em_alloc_in(cell, ref ? &em_desc_cons_ref : &em_desc_cons_val, 2);

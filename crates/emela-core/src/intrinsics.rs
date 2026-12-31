@@ -229,6 +229,12 @@ pub enum Builtin {
     /// Makes a cell holding one value (the state of a State, `[effect.state]`).
     CellNew,
     CellGet,
+    /// TRIAL: the list of the cells that `new` makes for a with: `() -> Cell[()]`.
+    RegionNew,
+    /// TRIAL: a cell in the list of a region: `(Cell[()], A) -> Cell[A]`.
+    RegionCell,
+    /// TRIAL: empties what is left in the list: `(Cell[()]) -> ()`.
+    RegionEnd,
     /// Replaces the cell's contents. The value is `()`.
     CellSet,
     /// A String shown inside another value: quoted and escaped (spec 10.6). What
@@ -659,6 +665,19 @@ impl Builtin {
                 pure: false,
                 ty_params: 1,
                 ..info(Some("$Cell"), "new", &[Param(0)], Param(0))
+            },
+            Builtin::RegionNew => BuiltinInfo {
+                pure: false,
+                ..info(Some("$Region"), "new", &[], String)
+            },
+            Builtin::RegionCell => BuiltinInfo {
+                pure: false,
+                ty_params: 1,
+                ..info(Some("$Region"), "cell", &[String, Param(0)], Param(0))
+            },
+            Builtin::RegionEnd => BuiltinInfo {
+                pure: false,
+                ..info(Some("$Region"), "end", &[String], Unit)
             },
             Builtin::CellGet => BuiltinInfo {
                 pure: false,

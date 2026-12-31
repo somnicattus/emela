@@ -65,6 +65,9 @@ impl Lowerer<'_> {
         if self.is_state(effect) {
             return Some("<state>");
         }
+        if self.is_stateful(effect) {
+            return Some("<stateful>");
+        }
         if !self.is_intrinsic_effect(effect) {
             return None;
         }
@@ -106,6 +109,10 @@ impl Lowerer<'_> {
         args: &[TypeId],
     ) -> Option<OpDef> {
         let name = match display? {
+            "<stateful>" => {
+                let ty = self.module.cell(TypeId::UNIT);
+                return Some(OpDef::new(CELL_OP, Vec::new(), ty));
+            }
             "<queue>" => "Queue",
             "<semaphore>" => "Semaphore",
             "<generator>" => "Generator",
@@ -134,10 +141,15 @@ impl Lowerer<'_> {
             return self.state_handler(effect, args);
         }
         if self.is_stateful(handler) {
+            // `args` is the region that the with keeps (`lower/with.rs`).
+            let [region]: [Expr; 1] = args.try_into().ok()?;
+            let effect = self.module.handler_effect(effect);
+            let op = self.module.effects[effect].ops[0].clone();
+            let region = self.op_lambda(op.fails, Vec::new(), op.ret, region);
             return Some(Expr::Handler {
                 name: "Stateful".to_owned(),
                 effect,
-                ops: Vec::new(),
+                ops: vec![region],
             });
         }
         let name = self.hir.defs[handler].name.to_string();

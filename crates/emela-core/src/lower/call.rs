@@ -182,7 +182,27 @@ impl<'a> Lowerer<'a> {
                 let Ty::Fn(f) = self.expr_ty(callee).clone() else {
                     return Err(self.unsupported("handler member", span));
                 };
-                return match self.new_state(&f.params[0]) {
+                let stateful = hir.defs[member].parent.expect("the effect");
+                let (handler, effect) = match &hir.exprs[callee].kind {
+                    ExprKind::Field { base, .. } => {
+                        let Some(Ty::Cap(tags, _)) = self.types.exprs.get(*base).cloned() else {
+                            return Err(self.unsupported("handler member", span));
+                        };
+                        let tag = tags.iter().find(|t| t.def == stateful).expect("Stateful");
+                        let key = self.key_here(tag);
+                        (Some(self.expr(*base)), self.effect_id(&key))
+                    }
+                    _ => {
+                        let tag = emela_types::Tag::with_args(stateful, Vec::new());
+                        let key = self.key_here(&tag);
+                        (self.lookup_effect(&key), self.effect_id(&key))
+                    }
+                };
+                let region = handler.and_then(|h| self.take_cell(h, effect));
+                let Some(region) = region else {
+                    return Err(self.unsupported("handler member", span));
+                };
+                return match self.new_state(region, &f.params[0]) {
                     Some(target) => Ok(target),
                     None => Err(self.unsupported("handler member", span)),
                 };

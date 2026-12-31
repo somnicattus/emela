@@ -253,7 +253,8 @@ impl<'a> Typer<'a> {
         let arg = ty_args.first().copied().unwrap_or(TypeId::ANY);
         match (op, i) {
             (Builtin::CellGet | Builtin::CellSet, 0) => self.intern(Type::Cell(arg)),
-            (Builtin::CellNew, 0) | (Builtin::CellSet, 1) => arg,
+            (Builtin::RegionCell | Builtin::RegionEnd, 0) => self.intern(Type::Cell(TypeId::UNIT)),
+            (Builtin::CellNew, 0) | (Builtin::CellSet | Builtin::RegionCell, 1) => arg,
             _ => self.sig_type(op.info().params[i], ty_args),
         }
     }
@@ -262,7 +263,9 @@ impl<'a> Typer<'a> {
     pub fn builtin_ret(&mut self, op: Builtin, ty_args: &[TypeId]) -> TypeId {
         let arg = ty_args.first().copied().unwrap_or(TypeId::ANY);
         match op {
-            Builtin::CellNew => self.intern(Type::Cell(arg)),
+            Builtin::CellNew | Builtin::RegionCell => self.intern(Type::Cell(arg)),
+            Builtin::RegionNew => self.intern(Type::Cell(TypeId::UNIT)),
+            Builtin::RegionEnd => TypeId::UNIT,
             Builtin::CellGet => arg,
             Builtin::CellSet => TypeId::UNIT,
             _ => self.sig_type(op.info().ret, ty_args),

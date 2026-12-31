@@ -1,0 +1,21 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    with state = Stateful() {
+      List.each(List.range(0, 1000), |i| {
+        c = state.State(None)
+        k = state.State(r.int())
+        c.set(Some(|| {
+          _ = c.get()
+          k.get()
+        }))
+        if i == 999 {
+          panic("stop")
+        }
+      })
+    }
+  }
+}

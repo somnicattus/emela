@@ -1,0 +1,22 @@
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    seed = r.int() % 2 + 1
+    total = loop go(i: 0, acc: 0) {
+      if i < 1000000 {
+        n = with state = Stateful() {
+          c = state.State(|| 0)
+          c.set(|| if i + seed < 0 { c.get()() } else { 1 })
+          c.get()()
+        }
+        go(i + 1, acc + n)
+      } else {
+        acc
+      }
+    }
+    _ = dbg(total)
+  }
+}

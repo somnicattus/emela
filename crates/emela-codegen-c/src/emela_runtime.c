@@ -321,6 +321,7 @@ void em_free(em_ref o) {
       }
       case EM_KIND_RUNTIME:
         if (d->fin != NULL) d->fin(x);
+        if (d->refs[0]) EM_RELEASE_CHILD(x->slots[0].p);
         break;
       case EM_KIND_ARRAY:
         if (d->refs[0]) {
@@ -366,6 +367,24 @@ const em_desc em_desc_box_val = {EM_KIND_FIELDS, 1, 0, -1, "box", NULL, em_refs_
 const em_desc em_desc_box_ref = {EM_KIND_FIELDS, 1, 0, -1, "box", NULL, em_refs_one};
 const em_desc em_desc_cell_val = {EM_KIND_FIELDS, 1, 0, -1, "cell", NULL, em_refs_none};
 const em_desc em_desc_cell_ref = {EM_KIND_FIELDS, 1, 0, -1, "cell", NULL, em_refs_one};
+static const uint8_t em_refs_region[3] = {1, 0, 0};
+const em_desc em_desc_region_cell = {EM_KIND_RUNTIME, 3, 0, -1, "cell", NULL, em_refs_region,
+                                     0, em_region_unlink};
+
+/* TRIAL: empties the cells that are left when the with ends. Only cells in a cycle, and what they
+ * reach, are left. Emptying one can free others, which leave the list, so it takes the first one
+ * each time. The cell itself is kept while its content goes, since the content can hold the last
+ * reference to it. */
+void em_region_end(em_ref region) {
+  for (;;) {
+    em_ref c = region->slots[2].p;
+    if (c == region) return;
+    em_region_unlink(c);
+    em_ref content = c->slots[0].p;
+    c->slots[0].p = NULL;
+    em_drop(content);
+  }
+}
 static const em_desc em_desc_evidence = {EM_KIND_EVIDENCE, 0, 0, -1, "evidence", NULL,
                                          em_refs_none};
 static const em_desc em_desc_host = {EM_KIND_HOST, 1, 0, -1, "host", NULL, em_refs_none};

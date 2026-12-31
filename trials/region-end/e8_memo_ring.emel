@@ -1,0 +1,52 @@
+import Std.Map
+import Std.Map.{Map}
+import Std.Random.{Random, SystemRandom}
+import Std.State.{State, Stateful}
+
+fn delay[A](state: use Stateful, f: fn() -> A fails {}) {
+  cell = state.State(None)
+  || cell.get() match {
+    Some(value) -> value
+    None -> {
+      value = f()
+      cell.set(Some(value))
+      value
+    }
+  }
+}
+
+fn fib_table(state: use Stateful) {
+  table = state.State(Map.empty())
+  fn fib(n: Int) -> Int {
+    Map.get(table.get(), n) match {
+      Some(value) -> value
+      None -> {
+        value = if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+        table.set(Map.insert(table.get(), n, value))
+        value
+      }
+    }
+  }
+  fib
+}
+
+fn main() {
+  with SystemRandom {
+    r <- Random
+    List.each(List.range(0, 1000), |i| {
+      with state = Stateful() {
+        x = r.int()
+        later = state.State(|| x)
+        value = delay(state, || later.get())
+        first = value()
+        later.set(|| {
+          f = value()
+          f()
+        })
+        g = later.get()
+        if first() + g() == 7 { _ = dbg(i) }
+      }
+    })
+    _ = dbg("done")
+  }
+}

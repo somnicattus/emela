@@ -771,6 +771,9 @@ fn builtin_summary(op: Builtin) -> EffectSummary {
             | Builtin::DebugPrint
             // The cell of a State: mutable state behind the handler.
             | Builtin::CellNew
+            | Builtin::RegionNew
+            | Builtin::RegionCell
+            | Builtin::RegionEnd
             | Builtin::CellGet
             | Builtin::CellSet
     );
