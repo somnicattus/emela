@@ -263,6 +263,7 @@ impl BodyInfer<'_> {
             ExprKind::Lambda { body, .. } => {
                 let outer = self.binder.replace(expr);
                 let withs = std::mem::take(&mut self.with_stack);
+                let declared = self.reenter_declaration(expr);
                 self.ctx.enter_scope(expr);
                 let mut body_row = self.expr_effects(*body);
                 self.ctx.exit_scope();
@@ -279,6 +280,9 @@ impl BodyInfer<'_> {
                     self.ctx
                         .add_subset_of(SetKind::Effects, body_row, Row::var(v), Origin::Lambda);
                 }
+                if declared {
+                    self.ctx.exit_scope();
+                }
                 Row::empty()
             }
             // The body's R of a local fn is enclosed in its type's R, as for a lambda
@@ -291,6 +295,7 @@ impl BodyInfer<'_> {
                         let (body, uses) = (info.body, info.uses.clone());
                         let outer = self.binder.replace(body);
                         let withs = std::mem::take(&mut self.with_stack);
+                        let declared = self.reenter_declaration(body);
                         self.ctx.enter_scope(body);
                         let mut body_row = self.expr_effects(body);
                         self.ctx.exit_scope();
@@ -303,6 +308,9 @@ impl BodyInfer<'_> {
                             uses,
                             Origin::LocalFn(f.local),
                         );
+                        if declared {
+                            self.ctx.exit_scope();
+                        }
                     }
                 }
                 self.sub_effects(expr)
@@ -616,6 +624,7 @@ impl BodyInfer<'_> {
             let Some(ty) = self.locals.get(local).cloned() else {
                 continue;
             };
+            let ty = self.type_at_use(local, ty);
             let ty = self.ctx.resolve(&ty);
             caps_in(&ty, false, &mut out, &mut fn_param_caps);
         }

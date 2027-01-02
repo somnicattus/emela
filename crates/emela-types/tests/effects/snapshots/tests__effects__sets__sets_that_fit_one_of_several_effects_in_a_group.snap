@@ -8,8 +8,8 @@ smaller_first: ∀ E(f). fn(fn() -> () fails E(f) uses { State[fn() -> Int fails
 larger_first: ∀ E(f). fn(fn() -> () fails E(f) uses { State[fn() -> Int fails {} uses { Clock }], State[fn() -> Int fails {} uses {}] }) -> () fails E(f)
 picks: ∀ T. fn(T) -> Int
 ticks: ∀ T. fn(T) -> Int uses { Clock }
-outer: ∀ T. fn(T) -> Int uses { State[fn() -> Int uses { Clock, State[fn() -> Int uses { Clock }] }] }
-inner: ∀ T. fn(T) -> Int uses { Clock, State[fn() -> Int uses { Clock }] }
+outer: ∀ T. fn(T) -> Int uses { State[fn() -> Int uses { Clock, State[fn() -> Int] }] }
+inner: ∀ T. fn(T) -> Int uses { Clock, State[fn() -> Int] }
 later: ∀ T. fn(T) -> Int uses { Clock }
 more: ∀ T. fn(T) -> Int uses { Clock }
 --- R
@@ -25,15 +25,15 @@ put(|| ticks(x)): State[fn() -> Int uses { Clock }]
 ticks(x): Clock
 {   _ = || picks(x)   read() }: Clock
 read(): Clock
-{   put(|| inner(x))   0 }: State[fn() -> Int uses { Clock, State[fn() -> Int uses { Clock }] }]
-put(|| inner(x)): State[fn() -> Int uses { Clock, State[fn() -> Int uses { Clock }] }]
-inner(x): { Clock, State[fn() -> Int uses { Clock }] }
-{   g = || put(|| 5)   larger_first(g)   g()   later(x) }: { Clock, State[fn() -> Int uses { Clock }] }
+{   put(|| inner(x))   0 }: State[fn() -> Int uses { Clock, State[fn() -> Int] }]
+put(|| inner(x)): State[fn() -> Int uses { Clock, State[fn() -> Int] }]
+inner(x): { Clock, State[fn() -> Int] }
+{   g = || put(|| 5)   larger_first(g)   g()   later(x) }: { Clock, State[fn() -> Int] }
 put(|| 5): State[fn() -> Int uses { Clock }]
-g(): State[fn() -> Int uses { Clock }]
+g(): State[fn() -> Int]
 later(x): Clock
 { more(x) }: Clock
 more(x): Clock
 {   _ = || outer(x)   read() }: Clock
-outer(x): State[fn() -> Int uses { Clock, State[fn() -> Int uses { Clock }] }]
+outer(x): State[fn() -> Int uses { Clock, State[fn() -> Int] }]
 read(): Clock

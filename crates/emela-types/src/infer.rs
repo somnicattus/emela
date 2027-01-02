@@ -241,7 +241,63 @@ impl InferCtx {
     /// Whether the set variable `v` may hold the capability `cap`: it was made inside the scope
     /// of `cap` (`[effect.escape]`).
     pub(crate) fn may_hold(&self, v: RowVar, cap: &CapElem) -> bool {
-        self.scopes.fits(cap, self.scopes.row_var(v))
+        self.scopes.may_hold(v, cap)
+    }
+
+    /// Opens a scope that no expression owns, until [`Self::exit_scope`] (`body/per_use.rs`).
+    pub(crate) fn enter_new_scope(&mut self) -> crate::scopes::ScopeId {
+        self.scopes.enter_new()
+    }
+
+    pub(crate) fn reenter_scope(&mut self, scope: crate::scopes::ScopeId) {
+        self.scopes.reenter(scope);
+    }
+
+    pub(crate) fn current_scope(&self) -> crate::scopes::ScopeId {
+        self.scopes.current()
+    }
+
+    /// Whether the scope `inner` is `outer` or inside it.
+    pub(crate) fn is_inside(
+        &self,
+        inner: crate::scopes::ScopeId,
+        outer: crate::scopes::ScopeId,
+    ) -> bool {
+        self.scopes.encloses(outer, inner)
+    }
+
+    /// Whether the set variable `v` was made inside `scope` and not moved out of it.
+    pub(crate) fn made_in(&self, v: RowVar, scope: crate::scopes::ScopeId) -> bool {
+        self.scopes.made_in(v, scope)
+    }
+
+    /// A copy of the set variable `v`, in the type of a reference, or for a reference at `at` whose
+    /// type does not have it.
+    pub(crate) fn copy_row_var(&mut self, v: RowVar, at: Option<crate::scopes::ScopeId>) -> RowVar {
+        let copy = match at {
+            None => self.new_row_var(),
+            Some(at) => {
+                let copy = self.new_row_var_in_scope_of(v);
+                self.scopes.copy_row_var(v, copy, at);
+                copy
+            }
+        };
+        if self.effect_vars.contains(&v) {
+            self.effect_vars.insert(copy);
+        }
+        copy
+    }
+
+    /// Adds the solution of the second variable of each pair to that of the first.
+    pub(crate) fn join_solutions(&mut self, pairs: impl Iterator<Item = (RowVar, RowVar)>) {
+        let Some(solution) = &mut self.row_solution else {
+            return;
+        };
+        for (v, copy) in pairs {
+            if let Some(row) = solution.get(&copy).cloned() {
+                solution.entry(v).or_default().extend(&row);
+            }
+        }
     }
 
     /// The span of the function that the skolem `i` was made for.

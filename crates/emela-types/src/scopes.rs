@@ -29,6 +29,11 @@ pub(crate) struct Scopes {
     /// The expression that opens each scope: a `with`, a closure, or the body of a local fn.
     by_owner: FxHashMap<ExprId, ScopeId>,
     current: ScopeId,
+    /// The scopes to go back to, innermost last. A scope entered again can have a parent that was
+    /// not entered again.
+    entered: Vec<ScopeId>,
+    /// Further scopes of a copy of a set variable (`body/per_use.rs`): it can have what each can.
+    also: FxHashMap<RowVar, Vec<ScopeId>>,
     ty_vars: Vec<ScopeId>,
     row_vars: Vec<ScopeId>,
     /// The span of the expression being inferred when each set variable was made, used when no
@@ -47,6 +52,8 @@ impl Default for Scopes {
             parents: vec![None],
             by_owner: FxHashMap::default(),
             current: 0,
+            entered: Vec::new(),
+            also: FxHashMap::default(),
             ty_vars: Vec::new(),
             row_vars: Vec::new(),
             row_spans: Vec::new(),
@@ -73,16 +80,36 @@ impl Scopes {
                 id
             }
         };
+        self.entered.push(self.current);
         self.current = id;
+    }
+
+    /// Enters a new scope that no expression owns.
+    pub(crate) fn enter_new(&mut self) -> ScopeId {
+        let id = self.parents.len() as ScopeId;
+        self.parents.push(Some(self.current));
+        self.reenter(id);
+        id
+    }
+
+    /// Enters the scope `id` again.
+    pub(crate) fn reenter(&mut self, id: ScopeId) {
+        self.entered.push(self.current);
+        self.current = id;
+    }
+
+    pub(crate) fn current(&self) -> ScopeId {
+        self.current
     }
 
     /// Leaves the current scope.
     pub(crate) fn exit(&mut self) {
-        self.current = self.parents[self.current as usize].unwrap_or(0);
+        self.current = self.entered.pop().unwrap_or(0);
     }
 
     /// Back to the body of a definition, for the next one.
     pub(crate) fn reset(&mut self) {
+        self.entered.clear();
         self.current = 0;
     }
 
@@ -155,9 +182,33 @@ impl Scopes {
     /// Moves the set variable `v` out to `scope` if that is further out.
     pub(crate) fn lower_row_var(&mut self, v: RowVar, scope: ScopeId) {
         let lca = self.common(self.row_var(v), scope);
+        self.also.remove(&v);
         if let Some(s) = self.row_vars.get_mut(v.index() as usize) {
             *s = lca;
         }
+    }
+
+    /// Makes `copy`, a copy of the set variable `v` for a use at `at`, have what both `v` and a
+    /// variable made at `at` can.
+    pub(crate) fn copy_row_var(&mut self, v: RowVar, copy: RowVar, at: ScopeId) {
+        let mut also = self.also.get(&v).cloned().unwrap_or_default();
+        also.push(at);
+        self.also.insert(copy, also);
+    }
+
+    fn scopes_of(&self, v: RowVar) -> impl Iterator<Item = ScopeId> + '_ {
+        let also = self.also.get(&v).into_iter().flatten().copied();
+        std::iter::once(self.row_var(v)).chain(also)
+    }
+
+    /// Whether `v` was made inside `scope`, or is a copy for a use inside it.
+    pub(crate) fn made_in(&self, v: RowVar, scope: ScopeId) -> bool {
+        self.scopes_of(v).any(|s| self.encloses(scope, s))
+    }
+
+    /// Whether the set variable `v` can have `cap`.
+    pub(crate) fn may_hold(&self, v: RowVar, cap: &CapElem) -> bool {
+        self.scopes_of(v).any(|s| self.fits(cap, s))
     }
 
     /// The nearest scope that encloses both.

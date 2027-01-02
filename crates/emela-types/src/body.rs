@@ -48,6 +48,7 @@ mod nested;
 mod non_patterns;
 mod operators;
 mod patterns;
+mod per_use;
 mod pure;
 mod refs;
 pub(crate) use refs::without_sets;
@@ -447,6 +448,8 @@ pub(crate) struct BodyInfer<'a> {
     /// The expressions of the left sides of bindings that are no patterns, each with the
     /// definition it is in (`body/non_patterns.rs`).
     non_patterns: Vec<(DefId, ExprId)>,
+    /// The local fns and the bound anonymous functions whose sets are decided at each use.
+    per_use: per_use::PerUse,
 }
 
 /// A set variable `dst` that receives the solution of `src` minus `minus`, of the elements that
@@ -657,6 +660,7 @@ impl<'a> BodyInfer<'a> {
             pures: Vec::new(),
             boundaries: Vec::new(),
             pure_vars: Default::default(),
+            per_use: Default::default(),
             non_patterns: Vec::new(),
         }
     }
@@ -1143,6 +1147,7 @@ impl<'a> BodyInfer<'a> {
             generalized_rows.push((def, rows));
             generalized_tys.push((def, tys));
         }
+        self.join_copies();
         self.check_items_determined(&generalized_tys);
         self.check_boundaries(&inferred, &generalized_tys);
         let mut with_ty_args = SparseMap::default();
@@ -1324,6 +1329,7 @@ impl<'a> BodyInfer<'a> {
             ExprKind::Path(Res::Local(local)) => match self.locals.get(*local) {
                 Some(ty) => {
                     let ty = ty.clone();
+                    let ty = self.type_at_use(*local, ty);
                     let ty = self.open_fails(ty);
                     self.fresh_caps(&ty)
                 }
@@ -1520,7 +1526,19 @@ impl<'a> BodyInfer<'a> {
                             self.check_expr(*value, &expected);
                             expected
                         }
-                        None => self.infer_expr(*value),
+                        None => match (
+                            &self.program.exprs[*value].kind,
+                            &self.program.pats[*pat].kind,
+                        ) {
+                            // Another name for a function is as good as the function.
+                            (ExprKind::Lambda { .. } | ExprKind::Path(_), PatKind::Bind(local)) => {
+                                let scope = self.enter_declaration(*value);
+                                let ty = self.infer_expr(*value);
+                                self.exit_declaration(*local, scope);
+                                ty
+                            }
+                            _ => self.infer_expr(*value),
+                        },
                     };
                     self.bind_pat(*pat, &bound_ty);
                     self.cover(CoverageSite::Binding {
@@ -2227,6 +2245,7 @@ enum FieldTy {
 
 /// An effect set required to be `Immediate` or `Pure` (`[type.effect-bound]`), checked after sets
 /// are solved (`body/suspend.rs`, `body/pure.rs`).
+#[derive(Clone)]
 struct SetObligation {
     /// The instantiated set.
     row: Row,

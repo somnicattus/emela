@@ -23,8 +23,10 @@ impl BodyInfer<'_> {
     /// constrained to the type's E and R when E and R are computed (`body/errors.rs`,
     /// `body/effects.rs`); the declaration itself has none.
     pub(super) fn infer_local_fn(&mut self, f: &LocalFn) {
+        let scope = self.enter_declaration(f.body);
         let ret = self.local_fn_head(f);
         self.local_fn_body(f, &ret);
+        self.exit_declaration(f.local, scope);
     }
 
     /// A loop expression (`[fn.loop]`), lowered to the block `{ fn go(p, ...) { body }⏎ go(p:

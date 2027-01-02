@@ -1,0 +1,44 @@
+---
+source: crates/emela-types/tests/capabilities.rs
+expression: "run(r#\"\nfn returned() -> Int {\n  same = |c: use Counter| c\n  fn listed(c: use Counter) { [c] }\n  fn later(c: use Counter) -> fn() -> Int { || c.next() }\n  with Plain {\n    n = with c1 = Counters.Open(1) { same(c1).next() + listed(c1).length() + later(c1)() }\n    with c2 = Counters.Open(2) { n + same(c2).next() + listed(c2).length() + later(c2)() }\n  }\n}\n\nfn through_another() -> Int {\n  next = |c: use Counter| c.next()\n  fn twice(c: use Counter) -> Int { next(c) + next(c) }\n  again = twice\n  with Plain {\n    n = with c1 = Counters.Open(1) { again(c1) }\n    with c2 = Counters.Open(2) { n + again(c2) }\n  }\n}\n\nfn function_argument() -> Int {\n  fn call(f: fn() -> Int) { f() }\n  with Plain {\n    n = with c1 = Counters.Open(1) { call(|| c1.next()) }\n    with c2 = Counters.Open(2) { n + call(|| c2.next()) + call(|| 1) }\n  }\n}\n\nfn kept() {\n  with Plain, c0 = Counters.Open(0) {\n    with all = State([c0]) {\n      keep = |c: use Counter| all.set([c])\n      fn keep_too(c: use Counter) { keep(c) }\n      keep(c0)\n      with c1 = Counters.Open(1) { keep_too(c1) }\n    }\n  }\n}\n\nfn left() -> Int {\n  same = |c: use Counter| c\n  with Plain {\n    c = with c1 = Counters.Open(1) { same(c1) }\n    c.next()\n  }\n}\n\"#)"
+---
+returned: fn() -> Int
+  c: use Counter
+  same: fn(use Counter) -> use Counter
+  listed: fn(use Counter) -> List[use Counter]
+  c: use Counter
+  later: fn(use Counter) -> fn() -> Int uses { c1, c2 }
+  c: use Counter
+  c1: use Counter
+  n: Int
+  c2: use Counter
+through_another: fn() -> Int
+  c: use Counter
+  next: fn(use Counter) -> Int uses { c1, c2 }
+  twice: fn(use Counter) -> Int uses { c1, c2 }
+  c: use Counter
+  again: fn(use Counter) -> Int uses { c1, c2 }
+  c1: use Counter
+  n: Int
+  c2: use Counter
+function_argument: fn() -> Int
+  call: fn(fn() -> Int fails {} uses { c1, c2 }) -> Int uses { c1, c2 }
+  f: fn() -> Int uses { c1, c2 }
+  c1: use Counter
+  n: Int
+  c2: use Counter
+kept: fn() -> () uses { c1 }
+  c0: use Counter
+  all: use State[List[use Counter]]
+  c: use Counter
+  keep: fn(use Counter) -> () uses { c1, all, c0 }
+  keep_too: fn(use Counter) -> () uses { c1, all, c0 }
+  c: use Counter
+  c1: use Counter
+left: fn() -> Int uses { c1 }
+  c: use Counter
+  same: fn(use Counter) -> use Counter
+  c1: use Counter
+  c: use Counter
+`c` CapabilityLeak { cap: "c1", from: With, made_at: Some(Span { module: Idx::<ModuleData>(0), range: 1432..1445 }) }
+`same(c1)` CapabilityLeak { cap: "c1", from: With, made_at: Some(Span { module: Idx::<ModuleData>(0), range: 1559..1572 }) }

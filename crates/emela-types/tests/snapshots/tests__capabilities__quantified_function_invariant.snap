@@ -20,7 +20,7 @@ inv_leak_direct: fn() -> () uses { any }
 inv_leak_via_feed: fn() -> () uses { any }
   c: use Counter
   xs: List[use Counter]
-  h: fn(use Counter) -> () uses { State[List[use Counter]] }
+  h: fn(use Counter) -> () uses { State[List[use Counter]], State[List[use Counter]] }
   f: fn(Holder[fn(use Counter) -> () fails {} uses { State[List[use Counter]], any }]) -> () uses { Counters, State[List[use Counter]] }
   feed: fn(fn(Holder[fn(use Counter) -> () fails {} uses { State[List[use Counter]], any }]) -> () fails {} uses { Counters, State[List[use Counter]] }) -> () uses { Counters, State[List[use Counter]] }
   leaked: List[use Counter]

@@ -689,6 +689,7 @@ impl BodyInfer<'_> {
     /// they are the whole point of the comparison. While solving, a constraint already recorded
     /// is not added again, so the rounds end.
     pub(super) fn solve_errors(&mut self) {
+        self.copy_constraints();
         let row_diffs = std::mem::take(&mut self.row_diffs);
         let growing = self.solve_group(&row_diffs);
         let subsets = self.ctx.finish_solving();

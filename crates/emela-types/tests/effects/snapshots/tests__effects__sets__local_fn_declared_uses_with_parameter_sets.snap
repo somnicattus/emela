@@ -1,6 +1,5 @@
 ---
 source: crates/emela-types/tests/effects/sets.rs
-assertion_line: 469
 expression: "render_effects(r#\"\neffect Db {\n  fn query(s: String) -> Int\n}\n\neffect Clock {\n  fn now() -> Int\n}\n\nhandler FakeDb: Db {\n  fn query(s) { 1 }\n}\n\nfn use_db() -> Int uses { Db } {\n  d <- Db\n  d.query(\"a\")\n}\n\nfn capability_of_the_effect(c: use Db) -> Int uses { Clock } {\n  fn step(x: use Db) -> Int uses { Clock } {\n    use_db() + x.query(\"b\")\n  }\n  step(c)\n}\n\nfn capability_of_another_effect(c: use Clock) -> Int {\n  fn step(x: use Clock) -> Int uses { Clock } {\n    use_db() + x.now()\n  }\n  step(c)\n}\n\nfn function_parameter() -> Int uses { Clock } {\n  fn step(f: fn() -> Int) -> Int uses { Clock } {\n    use_db() + f()\n  }\n  step(|| 1)\n}\n\nfn through_the_parameters(c: use Db) -> Int uses { Db } {\n  with d = FakeDb {\n    fn step(x: use Db, f: fn() -> Int) -> Int uses {} {\n      x.query(\"c\") + f()\n    }\n    step(c, || use_db()) + step(d, || 2)\n  }\n}\n\nfn returns_declared() {\n  fn step(g: fn() -> Int, f: fn() -> Int) -> Int uses {} {\n    g() + f()\n  }\n  step\n}\n\nfn calls_returned() -> Int uses { Db } {\n  s = returns_declared()\n  s(|| 1, || use_db())\n}\n\nfn fails_declared_uses_inferred() -> Int uses { Db } {\n  fn step() -> Int {\n    use_db()\n  }\n  step()\n}\n\"#)"
 ---
 use_db: fn() -> Int uses { Db }
@@ -45,13 +44,13 @@ x.query("c") + f(): { Db, d, '0 }
 x.query("c"): { d, '0 }
 f(): Db
 step(c, || use_db()) + step(d, || 2): { Db, d, '0 }
-step(c, || use_db()): { Db, d, '0 }
+step(c, || use_db()): { Db, '0 }
 use_db(): Db
-step(d, || 2): { Db, d, '0 }
-{     g() + f()   }: { ?e3, ?e5 }
-g() + f(): { ?e3, ?e5 }
-g(): ?e3
-f(): ?e5
+step(d, || 2): d
+{     g() + f()   }: { ?e11, ?e13 }
+g() + f(): { ?e11, ?e13 }
+g(): ?e11
+f(): ?e13
 {   s = returns_declared()   s(|| 1, || use_db()) }: Db
 s(|| 1, || use_db()): Db
 use_db(): Db

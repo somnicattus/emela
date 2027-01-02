@@ -7,7 +7,7 @@ use_same: ∀ A. fn(A, A) -> Bool uses { Sink[A] }
 change: ∀ A, E(f), R(f). fn(A, fn(A) -> A fails E(f) uses { R(f) }) -> A fails E(f) uses { R(f) }
 wrapped: ∀ R. fn() -> fn() -> Bool uses { Sink[fn() -> Bool uses { Sink[fn() -> Bool uses { R }] }] }
 no_with: fn() -> Bool uses { Sink[fn() -> Bool uses { Sink[fn() -> Bool] }] }
-`f` infinite type: the set occurs in `{ Sink[fn() -> Bool uses { ?e13 }] }`
+`f` infinite type: the set occurs in `{ Sink[fn() -> Bool uses { ?e15 }] }`
 --- R
 {   s <- Sink[A]   s.put(x) }: Sink['0]
 s.put(x): Sink['0]
@@ -18,7 +18,7 @@ put_it(x): Sink['0]
 put_it(y): Sink['0]
 { f(x) }: '2
 f(x): '2
-put_it(f): Sink[fn() -> Bool uses { Sink[fn() -> Bool uses { ?e13 }] }]
+put_it(f): Sink[fn() -> Bool uses { Sink[fn() -> Bool uses { ?e15 }] }]
 {   g = || False   use_same(g, || put_it(g)) }: Sink[fn() -> Bool uses { Sink[fn() -> Bool] }]
 use_same(g, || put_it(g)): Sink[fn() -> Bool uses { Sink[fn() -> Bool] }]
 put_it(g): Sink[fn() -> Bool]

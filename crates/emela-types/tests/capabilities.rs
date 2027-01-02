@@ -1685,10 +1685,9 @@ fn allowed() -> Int {
 "#));
 }
 
-/// A function bound inside a function is not generalized over the capability that it takes
-/// (`[fn.block]`): one placed at a quantified function type and used elsewhere too is E4405 at
-/// each place where it was placed. One whose type is written, or a top-level fn, can be used any
-/// number of times (#1179).
+/// A function bound inside a function can be placed at a quantified function type and used
+/// elsewhere too, as can one whose type is written and a top-level fn (#1179). `[fn.block]` makes
+/// the former E4405; this is the trial of emela-lang/spec#202.
 #[test]
 fn quantified_function_used_elsewhere() {
     insta::assert_snapshot!(run(r#"
@@ -2076,4 +2075,59 @@ fn in_a_group(tasks: use Tasks[{}, { Files }]) -> () uses { Files } {
 }
 "#
     )));
+}
+
+/// Trial of emela-lang/spec#202: the sets in the type of a local fn or of a bound anonymous
+/// function are decided at each use, as those of a top-level fn are. What it keeps outside is still
+/// E4405, and its value types are not generalized.
+#[test]
+fn sets_of_local_functions_are_decided_at_each_use() {
+    insta::assert_snapshot!(run(r#"
+fn returned() -> Int {
+  same = |c: use Counter| c
+  fn listed(c: use Counter) { [c] }
+  fn later(c: use Counter) -> fn() -> Int { || c.next() }
+  with Plain {
+    n = with c1 = Counters.Open(1) { same(c1).next() + listed(c1).length() + later(c1)() }
+    with c2 = Counters.Open(2) { n + same(c2).next() + listed(c2).length() + later(c2)() }
+  }
+}
+
+fn through_another() -> Int {
+  next = |c: use Counter| c.next()
+  fn twice(c: use Counter) -> Int { next(c) + next(c) }
+  again = twice
+  with Plain {
+    n = with c1 = Counters.Open(1) { again(c1) }
+    with c2 = Counters.Open(2) { n + again(c2) }
+  }
+}
+
+fn function_argument() -> Int {
+  fn call(f: fn() -> Int) { f() }
+  with Plain {
+    n = with c1 = Counters.Open(1) { call(|| c1.next()) }
+    with c2 = Counters.Open(2) { n + call(|| c2.next()) + call(|| 1) }
+  }
+}
+
+fn kept() {
+  with Plain, c0 = Counters.Open(0) {
+    with all = State([c0]) {
+      keep = |c: use Counter| all.set([c])
+      fn keep_too(c: use Counter) { keep(c) }
+      keep(c0)
+      with c1 = Counters.Open(1) { keep_too(c1) }
+    }
+  }
+}
+
+fn left() -> Int {
+  same = |c: use Counter| c
+  with Plain {
+    c = with c1 = Counters.Open(1) { same(c1) }
+    c.next()
+  }
+}
+"#));
 }

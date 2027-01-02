@@ -44,7 +44,7 @@ fail Boom: Boom
 {   fn call(f: fn() -> Int) -> Int { f() }   a = call(|| fail Boom)   b = call(|| fail Other)   a + b }: Boom | Other
 { f() }: Boom | Other
 f(): Boom | Other
-call(|| fail Boom): Boom | Other
+call(|| fail Boom): Boom
 fail Boom: Boom
-call(|| fail Other): Boom | Other
+call(|| fail Other): Other
 fail Other: Other

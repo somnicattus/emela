@@ -35,7 +35,7 @@ read_counter: fn(use Counter) -> Int uses { c }
 contra_leak: fn() -> () uses { any }
   c: use Counter
   xs: List[use Counter]
-  h: fn(use Counter) -> () uses { State[List[use Counter]] }
+  h: fn(use Counter) -> () uses { State[List[use Counter]], State[List[use Counter]] }
   f: fn(fn(use Counter) -> () fails {} uses { State[List[use Counter]] }) -> () uses { Counters, State[List[use Counter]] }
   feed: fn(fn(fn(use Counter) -> () fails {} uses { State[List[use Counter]] }) -> () fails {} uses { Counters, State[List[use Counter]] }) -> () uses { Counters, State[List[use Counter]] }
   leaked: List[use Counter]
@@ -49,15 +49,15 @@ contra_quant_capture: ∀ E(h), R(h). fn(fn(use Counter) -> () fails E(h) uses {
   h: fn(use Counter) -> () fails '0 uses { '1 }
   f: fn(fn(use Counter) -> () fails '0 uses { '1 }) -> () fails '0 uses { Counters, '1 }
   feed: fn(fn(fn(use Counter) -> () fails '0 uses { '1 }) -> () fails '0 uses { Counters, '1 }) -> () fails '0 uses { Counters, '1 }
-captured_fn_param_real_cap_leaks: fn() -> () uses { c1 }
+captured_fn_param_real_cap_leaks: fn() -> ()
   c1: use Counter
   c: use Counter
   h: fn(use Counter) -> () uses { c1 }
-  f: fn() -> () uses { c1 }
+  f: fn() -> ()
 contra_list_leak: fn() -> () uses { any }
   c: use Counter
   xs: List[use Counter]
-  h: fn(use Counter) -> () uses { State[List[use Counter]] }
+  h: fn(use Counter) -> () uses { State[List[use Counter]], State[List[use Counter]] }
   f: fn(List[fn(use Counter) -> () fails {} uses { State[List[use Counter]] }]) -> () uses { Counters, State[List[use Counter]] }
   feed: fn(fn(List[fn(use Counter) -> () fails {} uses { State[List[use Counter]] }]) -> () fails {} uses { Counters, State[List[use Counter]] }) -> () uses { Counters, State[List[use Counter]] }
   leaked: List[use Counter]
@@ -81,7 +81,7 @@ double_contra_ok: fn() -> Int
 double_contra_leak: fn() -> () uses { any }
   c: use Counter
   xs: List[use Counter]
-  h: fn(use Counter) -> Int uses { State[List[use Counter]] }
+  h: fn(use Counter) -> Int uses { State[List[use Counter]], State[List[use Counter]] }
   f: fn(fn(use Counter) -> Int fails {} uses { State[List[use Counter]] }) -> Int uses { Counters, State[List[use Counter]] }
   k: fn(fn(fn(use Counter) -> Int fails {} uses { State[List[use Counter]] }) -> Int fails {} uses { Counters, State[List[use Counter]] }) -> Int uses { Counters, State[List[use Counter]] }
   leaked: List[use Counter]
@@ -105,10 +105,6 @@ ticket_contra_supply_via_binding: fn() -> Int
   h: fn(fn(Ticket) -> Int fails {} uses { t }) -> Int uses { t }
 `|xs| [c, ..xs]` effect set mismatch: expected `uses {}`, found `uses { any }`
 `call_with_fresh` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
-`|| {
-        _ = h
-        ()
-      }` CapabilityLeak { cap: "c1", from: With, made_at: Some(Span { module: Idx::<ModuleData>(0), range: 2206..2219 }) }
 `|xs| [c, ..xs]` effect set mismatch: expected `uses {}`, found `uses { any }`
 `call_all_with_fresh` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
 `feed_quant_ret(h)` CapabilityLeak { cap: "c1", from: With, made_at: Some(Span { module: Idx::<ModuleData>(0), range: 2901..2914 }) }

@@ -7,32 +7,32 @@ fresh: ∀ T, E(g), R(g). fn(fn(use Counter) -> T fails E(g) uses { R(g) }) -> T
   c2: use Counter
 top: fn(use Counter) -> Int uses { c }
   c: use Counter
-then_called: fn() -> Int uses { any }
+then_called: fn() -> Int
   c1: use Counter
   c: use Counter
   h: fn(use Counter) -> Int uses { any, c1 }
-placed_twice: fn() -> Int uses { any, any }
+placed_twice: fn() -> Int
   c: use Counter
   h: fn(use Counter) -> Int uses { any, any }
-local_fn: fn() -> Int uses { any }
+local_fn: fn() -> Int
   c1: use Counter
   h: fn(use Counter) -> Int uses { any, c1 }
   c: use Counter
 uses_written: fn() -> Int uses { Counters }
   c: use Counter
   h: fn(use Counter) -> Int uses { any, any }
-inside_a_lambda: fn() -> Int uses { any, any }
+inside_a_lambda: fn() -> Int
   c: use Counter
   h: fn(use Counter) -> Int uses { any, any }
-  k: fn() -> Int uses { Counters, any, any }
+  k: fn() -> Int uses { Counters }
 bound_outside_the_with: fn() -> Int
   c: use Counter
   h: fn(use Counter) -> Int uses { any }
-through_a_type_argument: fn() -> Int uses { any }
+through_a_type_argument: fn() -> Int
   c: use Counter
   h: fn(use Counter) -> Int uses { any, any }
   n: Int
-left_in_r: fn() -> Int uses { Counters, any, any }
+left_in_r: fn() -> Int uses { Counters }
   c: use Counter
   h: fn(use Counter) -> Int uses { any, any }
 calls_it: fn() -> Int uses { Counters }
@@ -51,17 +51,5 @@ type_written: fn() -> Int
   h: fn(use Counter) -> Int
 top_level: fn() -> Int
   c1: use Counter
-`<no span>` effect set mismatch: expected `uses { any, any }`, found `uses { any }`
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedReuse, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
-`h` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
-`left_in_r` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
-`Runner` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
 `h` CapabilityLeak { cap: "Counter", from: Quantified, made_at: None }
 `h` CapabilityLeak { cap: "Counter", from: QuantifiedKept, made_at: None }
