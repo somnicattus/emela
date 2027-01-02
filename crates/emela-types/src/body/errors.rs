@@ -41,12 +41,58 @@ use emela_resolve::hir::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 
-use super::{BodyInfer, FnParts, Keep, RowDiff, fn_parts};
+use super::{BodyInfer, FnParts, Keep, RowDiff, fn_parts, trial};
 use crate::diagnostic::LeakFrom;
 use crate::diagnostic::{BoundItem, EffectContext, IoSource, LayerArg};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
 use crate::exhaustiveness::coverage::Shapes;
 use crate::infer::{Origin, SetKind, Subset};
+
+/// The fixed sets that each set variable is contained in.
+type Ceilings = FxHashMap<RowVar, Vec<(SetKind, Row)>>;
+
+/// Adds the set variables that flow into one of `set`.
+fn flows_into(lowers: &FxHashMap<RowVar, Vec<Lower>>, set: &mut FxHashSet<RowVar>) {
+    let mut todo: Vec<RowVar> = set.iter().copied().collect();
+    while let Some(v) = todo.pop() {
+        for lower in lowers.get(&v).into_iter().flatten() {
+            if let RowElem::Var(w) = lower.elem
+                && set.insert(w)
+            {
+                todo.push(w);
+            }
+        }
+    }
+}
+
+/// What a set variable is contained in is contained in the ceilings of that.
+fn pass_down(lowers: &FxHashMap<RowVar, Vec<Lower>>, ceilings: &mut Ceilings) {
+    loop {
+        let mut added = Vec::new();
+        for (v, entries) in lowers {
+            let Some(above) = ceilings.get(v) else {
+                continue;
+            };
+            let same = |l: &&Lower| l.minus.is_empty() && !matches!(l.keep, Keep::Opened(_));
+            for lower in entries.iter().filter(same) {
+                if let RowElem::Var(w) = lower.elem {
+                    let below = ceilings.get(&w);
+                    let new = (above.iter()).filter(|c| below.is_none_or(|b| !b.contains(c)));
+                    added.extend(new.map(|c| (w, c.clone())));
+                }
+            }
+        }
+        if added.is_empty() {
+            return;
+        }
+        for (w, ceiling) in added {
+            let all = ceilings.entry(w).or_default();
+            if !all.contains(&ceiling) {
+                all.push(ceiling);
+            }
+        }
+    }
+}
 
 /// One lower bound of a set variable: the elements of `elem` minus the elements in `minus`.
 struct Lower {
@@ -826,9 +872,23 @@ impl BodyInfer<'_> {
         let mut upper: FxHashSet<RowVar> = FxHashSet::default();
         // The constraints on those sets.
         let mut fixed: Vec<(&Subset, Row, Row)> = Vec::new();
+        // Trial: what the limits are when the open parts hold nothing.
+        let mut closed: Ceilings = (self.open_parts.iter())
+            .map(|&v| (v, vec![(SetKind::Effects, Row::empty())]))
+            .collect();
         for c in &subsets {
             let sub = self.ctx.resolve_row(&c.sub);
             let sup = self.ctx.resolve_row(&c.sup);
+            if sup.vars().next().is_some() && sup.vars().all(|v| self.open_parts.contains(&v)) {
+                let limit = Row::from_elems(
+                    (sup.elems().iter())
+                        .filter(|e| !matches!(e, RowElem::Var(_)))
+                        .cloned(),
+                );
+                for v in sub.vars() {
+                    closed.entry(v).or_default().push((c.kind, limit.clone()));
+                }
+            }
             let declared = self.is_declared_local_set(c);
             let mut vars: Vec<RowVar> = sup.vars().filter(|_| !declared).collect();
             vars.sort_by_key(|v| restrained.contains(v));
@@ -877,33 +937,22 @@ impl BodyInfer<'_> {
         }
 
         if !choices.is_empty() {
-            // What a set variable is contained in is contained in the ceilings of that.
-            loop {
-                let mut added = Vec::new();
-                for (v, entries) in &lowers {
-                    let Some(above) = ceilings.get(v) else {
-                        continue;
-                    };
-                    let same =
-                        |l: &&Lower| l.minus.is_empty() && !matches!(l.keep, Keep::Opened(_));
-                    for lower in entries.iter().filter(same) {
-                        if let RowElem::Var(w) = lower.elem {
-                            let below = ceilings.get(&w);
-                            let new = above
-                                .iter()
-                                .filter(|c| below.is_none_or(|b| !b.contains(c)));
-                            added.extend(new.map(|c| (w, c.clone())));
-                        }
-                    }
-                }
-                if added.is_empty() {
-                    break;
-                }
-                for (w, ceiling) in added {
-                    let all = ceilings.entry(w).or_default();
-                    if !all.contains(&ceiling) {
-                        all.push(ceiling);
-                    }
+            for (v, limits) in &ceilings {
+                closed.entry(*v).or_default().extend(limits.iter().cloned());
+            }
+            pass_down(&lowers, &mut ceilings);
+            pass_down(&lowers, &mut closed);
+            // Trial: a set variable that flows into one that must stay Immediate must too.
+            let mut held = restrained.clone();
+            if trial('r') {
+                flows_into(&lowers, &mut held);
+            }
+            // Trial: the set variables in the types of the definitions being inferred.
+            let mut shown: FxHashSet<RowVar> = FxHashSet::default();
+            if trial('g') {
+                for (_, ty, _) in self.pending.clone() {
+                    let ty = self.ctx.resolve(&ty);
+                    shown.extend(crate::infer::free_row_vars(&ty).into_iter().map(|(v, _)| v));
                 }
             }
             let settled = self.settled(&lowers);
@@ -921,27 +970,18 @@ impl BodyInfer<'_> {
                     e => settled.get(v).is_some_and(|row| row.contains(e)),
                 });
                 if !taken {
-                    // Of another variable, all that it can become has to fit, without what `minus`
-                    // removes.
-                    let most = match &lower.elem {
-                        RowElem::Var(w) => (ceilings.get(w).into_iter().flatten())
-                            .map(|(kind, row)| {
-                                let left = (row.elems().iter())
-                                    .filter(|e| !self.removed(e, &lower.minus, &lower.own))
-                                    .cloned();
-                                (*kind, Row::from_elems(left))
-                            })
-                            .collect(),
-                        e => vec![(SetKind::Effects, Row::from_elems([e.clone()]))],
+                    // Trial: the open parts hold nothing when that leaves a place for it, and only
+                    // otherwise take it.
+                    let mut later = vars.clone();
+                    let mut reach = shown.clone();
+                    flows_into(&lowers, &mut reach);
+                    later.sort_by_key(|v| (held.contains(v), reach.contains(v)));
+                    let free = match self.open_parts.is_empty() {
+                        true => None,
+                        false => self.first_free(&vars, &lower, &closed),
                     };
-                    let free = vars.iter().find(|v| {
-                        (ceilings.get(v).into_iter().flatten()).all(|(kind, row)| {
-                            (most.iter()).any(|(_, most)| {
-                                (most.elems().iter()).all(|e| self.contains_elem(*kind, row, e))
-                            })
-                        })
-                    });
-                    let v = *free.unwrap_or(&vars[0]);
+                    let free = free.or_else(|| self.first_free(&later, &lower, &ceilings));
+                    let v = free.unwrap_or(later[0]);
                     lowers.entry(v).or_default().push(lower);
                 }
             }
@@ -1044,6 +1084,34 @@ impl BodyInfer<'_> {
         }
         self.ctx.set_row_solution(solution);
         waits
+    }
+
+    /// The first of `vars` that can take all of `lower` within its limits.
+    fn first_free(
+        &mut self,
+        vars: &[RowVar],
+        lower: &Lower,
+        limits: &Ceilings,
+    ) -> Option<RowVar> {
+        // Of another variable, all that it can become has to fit, without what `minus` removes.
+        let most: Vec<(SetKind, Row)> = match &lower.elem {
+            RowElem::Var(w) => (limits.get(w).into_iter().flatten())
+                .map(|(kind, row)| {
+                    let left = (row.elems().iter())
+                        .filter(|e| !self.removed(e, &lower.minus, &lower.own))
+                        .cloned();
+                    (*kind, Row::from_elems(left))
+                })
+                .collect(),
+            e => vec![(SetKind::Effects, Row::from_elems([e.clone()]))],
+        };
+        (vars.iter().copied()).find(|v| {
+            (limits.get(v).into_iter().flatten()).all(|(kind, row)| {
+                (most.iter()).any(|(_, most)| {
+                    (most.elems().iter()).all(|e| self.contains_elem(*kind, row, e))
+                })
+            })
+        })
     }
 
     /// Compares the elements of `sub` that have sets inside their type arguments with `sup`, for a

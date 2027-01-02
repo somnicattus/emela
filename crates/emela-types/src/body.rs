@@ -200,6 +200,11 @@ pub(crate) struct HandlerFacts<'a> {
     pub(crate) layer_cap_args: &'a ArenaMap<DefId, Vec<Vec<Row>>>,
 }
 
+/// Trial: whether the environment variable `EMELA_OPEN` has `letter`.
+pub(crate) fn trial(letter: char) -> bool {
+    std::env::var("EMELA_OPEN").is_ok_and(|s| s.contains(letter))
+}
+
 /// State while inferring one group of definitions.
 pub(crate) struct BodyInfer<'a> {
     program: &'a Program,
@@ -427,6 +432,9 @@ pub(crate) struct BodyInfer<'a> {
     with_layer_caps: SparseMap<ExprId, Vec<Vec<Row>>>,
     /// Effect sets required to be `Immediate` (`body/suspend.rs`).
     immediates: Vec<SetObligation>,
+    /// Trial: the set variables made for the set type parameters of a definition that none of its
+    /// parameters has: the open part of its result (`∀ R. fn() -> Box[{ Tick, R }]`).
+    open_parts: FxHashSet<RowVar>,
     /// Types required to satisfy a trait by the constraints of instantiated type parameters,
     /// checked once the group's types are settled ([`Self::check_traits`]).
     trait_obligations: Vec<TraitObligation>,
@@ -650,6 +658,7 @@ impl<'a> BodyInfer<'a> {
             layer_cap_args: Vec::new(),
             with_layer_caps: SparseMap::new(),
             immediates: Vec::new(),
+            open_parts: FxHashSet::default(),
             trait_obligations: Vec::new(),
             item_obligations: Vec::new(),
             self_obligations: Vec::new(),
@@ -1608,6 +1617,7 @@ impl<'a> BodyInfer<'a> {
                 }
             });
             let ty = substitute(&sig.scheme.ty, &tys, &rows);
+            self.note_open_parts(def, &sig.scheme.params, &rows, &ty);
             return (self.anchor_names(&ty), tys, rows);
         }
         if let Some((ty, params)) = self.pending_ty(def) {
@@ -1643,6 +1653,30 @@ impl<'a> BodyInfer<'a> {
             },
         });
         (Ty::Error, Vec::new(), Vec::new())
+    }
+
+    /// Trial: collects [`Self::open_parts`] of one use of `def`, whose type is `ty`.
+    fn note_open_parts(&mut self, def: DefId, params: &[TyParam], rows: &[Row], ty: &Ty) {
+        if !trial('s') && !trial('a') {
+            return;
+        }
+        let written = match self.program.item(def) {
+            Some(Item::Fn(item)) => item.sig.type_params.as_slice(),
+            _ => &[],
+        };
+        let mut taken = Vec::new();
+        if let Ty::Fn(f) = ty {
+            for p in &f.params {
+                taken.extend(crate::infer::free_row_vars(p).into_iter().map(|(v, _)| v));
+            }
+        }
+        for (p, row) in params.iter().zip(rows) {
+            if p.caps.is_some() || (!trial('a') && written.iter().any(|w| self.program.defs[w.def].name == p.name)) {
+                continue;
+            }
+            self.open_parts
+                .extend(row.vars().filter(|v| !taken.contains(v)));
+        }
     }
 
     /// Remembers the trait constraints of the type parameters `params` instantiated with `tys`

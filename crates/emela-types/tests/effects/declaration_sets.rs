@@ -411,7 +411,10 @@ fn wrap[R](f: fn() -> () fails {} uses { R }) -> Box[R] {
 }
 
 fn ticking() {
-  wrap(|| (use Tick).tick())
+  wrap(|| {
+    t <- Tick
+    t.tick()
+  })
 }
 
 fn failing() {
@@ -441,7 +444,10 @@ fn takes(f: fn() -> () fails {} uses { Tick }) -> () {
 }
 
 fn through() {
-  b = wrap(|| (use Tick).tick())
+  b = wrap(|| {
+    t <- Tick
+    t.tick()
+  })
   takes(|| b.run())
   b
 }
