@@ -1030,7 +1030,8 @@ impl BodyInfer<'_> {
         for v in negative {
             let open = match lowers.contains_key(&v) {
                 false => !upper.contains(&v),
-                true => !bounded.contains(&v) && !caps.contains(&v),
+                // Trial: c leaves out the change of emela-lang/spec#103.
+                true => !trial('c') && !bounded.contains(&v) && !caps.contains(&v),
             };
             if open {
                 solution.insert(v, Row::var(v));
