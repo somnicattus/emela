@@ -1,0 +1,58 @@
+effect Tick {
+  fn tick() -> ()
+}
+
+effect Clock {
+  suspend fn sleep(ms: Int) -> ()
+}
+
+type Box[R](run: fn() -> () fails {} uses { R })
+
+fn wrap[R](f: fn() -> () fails {} uses { R }) -> Box[R] {
+  Box(run: f)
+}
+
+fn ticking() {
+  wrap(|| {
+    t <- Tick
+    t.tick()
+  })
+}
+
+fn sleeping() {
+  wrap(|| {
+    c <- Clock
+    c.sleep(1)
+  })
+}
+
+fn empty() {
+  wrap(|| ())
+}
+fn beside[M, R](a: Box[M], b: Box[R]) -> Box[{ M, R }] {
+  wrap(|| {
+    (a.run)()
+    (b.run)()
+  })
+}
+
+fn at_once[R: Immediate](b: Box[R]) -> Box[R] {
+  b
+}
+
+fn still() {
+  at_once(wrap(|| ()))
+}
+
+pub fn row() {
+  beside(
+    beside(
+      still(),
+      wrap(|| {
+        c <- Clock
+        c.sleep(1)
+      }),
+    ),
+    wrap(|| ()),
+  )
+}

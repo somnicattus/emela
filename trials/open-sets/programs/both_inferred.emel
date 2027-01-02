@@ -1,0 +1,37 @@
+effect Tick {
+  fn tick() -> ()
+}
+
+effect Tock {
+  fn tock() -> ()
+}
+
+type Box[R](run: fn() -> () fails {} uses { R })
+
+fn wrap[R](f: fn() -> () fails {} uses { R }) -> Box[R] {
+  Box(run: f)
+}
+
+pub fn ticking() {
+  wrap(|| {
+    t <- Tick
+    t.tick()
+  })
+}
+
+fn both[R](b: Box[{ Tock, R }]) -> () uses { Tock, R } {
+  (b.run)()
+}
+
+fn only_tick(b: Box[Tick]) -> () uses { Tick } {
+  (b.run)()
+}
+
+fn tick() -> () uses { Tick } {
+  t <- Tick
+  t.tick()
+}
+
+fn twice() {
+  both(ticking())
+}

@@ -1,0 +1,32 @@
+effect Tick {
+  fn tick() -> ()
+}
+
+fn tick() -> () uses { Tick } {
+  t <- Tick
+  t.tick()
+}
+
+fn nothing() -> () uses {} {
+  ()
+}
+
+fn part_of[M, R](
+  all: fn() -> () uses { M, R },
+  part: fn() -> () uses { M },
+) -> fn() -> () uses { M } {
+  _ = all
+  part
+}
+
+pub fn part() {
+  part_of(tick, nothing)
+}
+
+fn without_effects(f: fn() -> () uses {}) -> () uses {} {
+  f()
+}
+
+fn main() {
+  without_effects(part())
+}
