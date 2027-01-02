@@ -1,0 +1,21 @@
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Counter: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn go(t: Ticket, k: Int) -> Int {
+  if k == 0 {
+    t.n
+  } else {
+    with inner = Counter { t.n + go(inner.stamp(), k - 1) }
+  }
+}
+
+fn main() {
+  with a = Counter { _ = dbg(go(a.stamp(), 3)) }
+}

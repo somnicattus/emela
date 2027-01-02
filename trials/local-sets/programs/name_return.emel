@@ -1,0 +1,15 @@
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Counter: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn main() {
+  f = |t: Ticket| [t]
+  with a = Counter { _ = dbg(f(a.stamp()).length()) }
+  with b = Counter { _ = dbg(f(b.stamp()).length()) }
+}

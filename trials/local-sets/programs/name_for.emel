@@ -1,0 +1,9 @@
+import Std.Generator.{Yield}
+
+fn main() {
+  fn two(out: use Yield[Int, ()]) -> () {
+    out.yield(1)
+    out.yield(2)
+  }
+  for x <- two { _ = dbg(x) }
+}

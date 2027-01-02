@@ -55,11 +55,28 @@ pub(crate) use refs::without_sets;
 mod suspend;
 mod with;
 
+/// Trial (`trials/local-sets/README.md`): whether the environment variable `EMELA_QUANTIFY` has
+/// `letter`. L quantifies the types of closures and local fns with a parameter of a
+/// capability-bound type (emela-lang/spec#104). With L, C does so for parameters of capability
+/// types too, and T for a top-level fn where it is named but not called.
+pub(crate) fn switch(letter: char) -> bool {
+    std::env::var("EMELA_QUANTIFY").is_ok_and(|s| s.contains(letter))
+}
+
+/// Whether `ty` has a capability set that is not known to be empty.
+fn has_cap_sets(ty: &Ty) -> bool {
+    let mut has = false;
+    ty.visit(&mut |t| {
+        has |= matches!(t, Ty::Cap(_, r) | Ty::Set(crate::infer::SetKind::Caps, r) if r.vars().next().is_some());
+    });
+    has
+}
+
 /// The result of inferring one group of definitions. Types have unification bindings followed.
 #[derive(Default)]
 pub(crate) struct BodyTypes {
-    /// The closures and local fns quantified by their written parameter types, and those of them
-    /// that let a capability they receive leave (`[type.rules]`).
+    /// The closures, local fns and references to top-level fns quantified by their written
+    /// parameter types, and those of them that let a capability they receive leave.
     pub(crate) self_quantified: FxHashSet<ExprId>,
     pub(crate) letting_leave: FxHashSet<ExprId>,
     pub(crate) exprs: SparseMap<ExprId, Ty>,
@@ -242,8 +259,8 @@ pub(crate) struct BodyInfer<'a> {
     /// The bodies of fns written `by e` → the type of the declaration, from when the fn is
     /// inferred until its body is (`body/delegations.rs`).
     delegated: FxHashMap<ExprId, crate::FnTy>,
-    /// The closures and local fns (by their bodies) that are not quantified by their written
-    /// parameter types, since they let a capability that they receive leave (`[type.rules]`).
+    /// The closures, local fns (by their bodies) and references to top-level fns that are not
+    /// quantified by their written parameter types (`check.rs`, `infer_group`).
     not_quantified: &'a FxHashSet<ExprId>,
     /// Those that are, and those of them that let one leave.
     self_quantified: FxHashSet<ExprId>,
@@ -1376,6 +1393,24 @@ impl<'a> BodyInfer<'a> {
                 }
                 if !rows.is_empty() {
                     self.type_rows.insert(expr, rows);
+                }
+                // The result of a quantified type cannot have what it receives, and the type
+                // parameters of a fn are not quantified: such a fn keeps the type of this use.
+                if expected.is_none()
+                    && switch('T')
+                    && !self.member_callees.contains(&expr)
+                    && let Some(Item::Fn(f)) = program.item(*def)
+                    && f.sig.type_params.is_empty()
+                    && let Ty::Fn(written) = self.ctx.resolve(&ty)
+                    && !has_cap_sets(&written.ret)
+                    && let Some(q) =
+                        self.quantified_by_params(expr, f.sig.params.iter().map(|p| p.ty))
+                {
+                    let mut uses = q.uses.clone();
+                    uses.insert(RowElem::Var(self.ctx.new_row_var()));
+                    let q = Ty::func_sets(q.params.clone(), q.ret.clone(), q.fails.clone(), uses);
+                    self.coerce_at(e.span, &q, &ty);
+                    return self.open_fails(q);
                 }
                 self.open_fails(ty)
             }

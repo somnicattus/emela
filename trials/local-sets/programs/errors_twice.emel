@@ -1,0 +1,11 @@
+error Bad
+
+fn bad() -> Int fails Bad {
+  fail Bad
+}
+
+fn main() -> () fails {} {
+  twice = |f: fn() -> Int| f() + f()
+  _ = dbg(twice(bad) escape { Bad -> 0 })
+  _ = dbg(twice(|| 1))
+}

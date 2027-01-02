@@ -26,22 +26,22 @@ fn quantified_in(ty: &Ty, named: &mut bool, caps: &mut bool) {
 
 impl BodyInfer<'_> {
     /// The function type that the written parameter types `params` make of a closure or local fn
-    /// that nothing else gives a type to, if they have types bound to a capability (`[type.rules]`),
+    /// that nothing else gives a type to, if they have types bound to a capability (emela-lang/spec#104),
     /// like `|t: Ticket| ...`. It takes one of any capability, as a function type written with the
     /// same parameters does, so it fits where such a function is wanted. What it returns, its E
     /// and its R are not known yet.
     ///
-    /// With a capability type (`use E`) among them it is not quantified: the set of capabilities
-    /// is inferred from what it is called with. Nor is one that lets a capability it receives
+    /// With a capability type (`use E`) among them it is quantified only with the switch C
+    /// ([`super::switch`]). One is not that lets a capability it receives
     /// leave: what `|t: Ticket| t` returns has the capability, so it takes those of one. That is
     /// known once the body is checked, and the definition is then inferred again
     /// ([`crate::check::check_program_with`]).
-    fn quantified_by_params(
+    pub(super) fn quantified_by_params(
         &mut self,
         binder: ExprId,
         params: impl Iterator<Item = Option<TypeId>>,
     ) -> Option<FnTy> {
-        if self.not_quantified.contains(&binder) {
+        if self.not_quantified.contains(&binder) || !super::switch('L') {
             return None;
         }
         let params: Vec<_> = params.collect();
@@ -70,7 +70,7 @@ impl BodyInfer<'_> {
         for ty in lowered.iter().flatten() {
             quantified_in(ty, &mut named, &mut caps);
         }
-        if !named || caps {
+        if !(named || caps) || caps && !super::switch('C') {
             return None;
         }
         let params: Vec<Ty> = lowered

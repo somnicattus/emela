@@ -1,0 +1,21 @@
+import Std.State.{State}
+
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Counter: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn main() {
+  with own = Counter {
+    with held = State([own.stamp()]) {
+      keep = |t: Ticket| held.set([t])
+      with a = Counter { keep(a.stamp()) }
+      _ = dbg(held.get().length())
+    }
+  }
+}
